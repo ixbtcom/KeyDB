@@ -154,5 +154,60 @@ start_server {tags {"tls"} overrides {tls-rotation yes}} {
             r config set tls-key-file-pass 1234
             r config set tls-key-file $keyfile_encrypted
         }
+
+        test {TLS: CLIENT KILL of other pending TLS connections does not UAF (CVE-2026-56684)} {
+            set head_len 60000
+            set tail_len 100
+            set clients {}
+            set ids {}
+            for {set i 0} {$i < 4} {incr i} {
+                set rd [redis_deferring_client]
+                $rd client id
+                lappend ids [$rd read]
+                fconfigure [$rd channel] -buffersize 100000
+                $rd write "*2\r\n\$4\r\nECHO\r\n\$[expr {$head_len+$tail_len}]\r\n"
+                $rd write [string repeat a $head_len]
+                $rd flush
+                lappend clients $rd
+            }
+
+            foreach id $ids {
+                wait_for_condition 50 100 {
+                    [regexp "id=$id [^\n]* qbuf=(\\d+)" [r client list] -> qbuf]
+                    && $qbuf >= $head_len
+                } else {
+                    fail "The server did not read the start of the argument"
+                }
+            }
+
+            set tail "[string repeat a $tail_len]\r\n"
+            set kill ""
+            foreach id [lrange $ids 1 end] {
+                append kill "CLIENT KILL ID $id\r\n"
+            }
+            set pid [srv 0 pid]
+            pause_process $pid
+            set first 1
+            foreach rd $clients {
+                $rd write $tail
+                $rd write [expr {$first ? $kill : "PING\r\n"}]
+                $rd flush
+                set first 0
+            }
+            resume_process $pid
+
+            set rd [lindex $clients 0]
+            assert_equal [expr {$head_len+$tail_len}] [string length [$rd read]]
+            foreach id [lrange $ids 1 end] {
+                assert_equal 1 [$rd read]
+            }
+            assert_equal PONG [r ping]
+            foreach id [lrange $ids 1 end] {
+                assert_no_match "*id=$id *" [r client list]
+            }
+            foreach rd $clients {
+                catch {$rd close}
+            }
+        }
     }
 }
