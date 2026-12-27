@@ -437,27 +437,6 @@ start_server {tags {"expire"}} {
         r debug set-active-expire 1
     }
 
-    test {Overwriting expiring keys during an in-memory snapshot preserves expire count} {
-        r flushdb
-        r config set maxmemory-policy volatile-lru
-        r config set use-fork no
-        for {set i 0} {$i < 2000} {incr i} {
-            r set "snapexp:$i" "val:$i" ex 3600
-        }
-        r bgsave
-        for {set i 0} {$i < 2000} {incr i} {
-            r set "snapexp:$i" "plain:$i"
-        }
-        wait_for_condition 100 50 {
-            [s rdb_bgsave_in_progress] eq 0
-        } else {
-            fail "BGSAVE did not finish"
-        }
-        assert_equal ok [s rdb_last_bgsave_status]
-        assert_match "*keys=2000,expires=0,*" [r info keyspace]
-        r config set use-fork yes
-    }
-
     test {Roundtrip for subkey expires works} {
         r flushall
         r sadd testkey foo bar baz
@@ -543,5 +522,25 @@ start_server {tags {"expire"}} {
            {persist foo}
            {del foo}
         }
+    }
+}
+
+start_server {tags {"expire"} overrides {use-fork no maxmemory-policy volatile-lru}} {
+    test {Overwriting expiring keys during an in-memory snapshot preserves expire count} {
+        r flushdb
+        for {set i 0} {$i < 2000} {incr i} {
+            r set "snapexp:$i" "val:$i" ex 3600
+        }
+        r bgsave
+        for {set i 0} {$i < 2000} {incr i} {
+            r set "snapexp:$i" "plain:$i"
+        }
+        wait_for_condition 100 50 {
+            [s rdb_bgsave_in_progress] eq 0
+        } else {
+            fail "BGSAVE did not finish"
+        }
+        assert_equal ok [s rdb_last_bgsave_status]
+        assert_match "*keys=2000,expires=0,*" [r info keyspace]
     }
 }
