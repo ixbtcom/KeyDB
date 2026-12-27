@@ -297,7 +297,7 @@ void resizeReplicationBacklog(long long newsize) {
             g_pserver->repl_backlog_histlen = g_pserver->master_repl_offset - earliest_off;
             long long earliest_idx = getReplIndexFromOffset(earliest_off);
 
-            if (g_pserver->repl_backlog_idx >= earliest_idx) {
+            if (g_pserver->repl_backlog_idx > earliest_idx || g_pserver->repl_backlog_histlen == 0) {
                 auto cbActiveBacklog = g_pserver->repl_backlog_idx - earliest_idx;
                 memcpy(backlog, g_pserver->repl_backlog + earliest_idx, cbActiveBacklog);
                 serverAssert(g_pserver->repl_backlog_histlen == cbActiveBacklog);
