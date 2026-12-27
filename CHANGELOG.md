@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to the `ixbtcom/KeyDB` fork (maintained continuation of KeyDB 6.3.x) are documented in this file.
+
+> **Disclaimer:** `ixbtcom/KeyDB` 6.3.5 is an independent community-maintained fork based on `Snapchat/KeyDB` `v6.3.4` (`main` `603ebb27f`). It is **not** an official Snap Inc. / Snapchat release.
+
+## [6.3.5] - 2026-12-27
+
+### Upgrade Urgency
+**CRITICAL / SECURITY** — Fixes deterministic server hangs/deadlocks, BGSAVE crash-loops in `active-replica` / `multi-master` deployments, and multiple high/critical security vulnerabilities (all backported strictly from BSD-3 / MIT sources). Fully RDB- and replication-protocol compatible with KeyDB `6.3.4` for rolling upgrades and rollbacks.
+
+### Stability & Concurrency Fixes
+- **Blocking timeout table UAF & deadlock (`#928`, `#924`, `#745`):** Fixed `unblockClient()` zeroing `c->bpop.timeout` before `removeClientFromTimeoutTable()`, which leaked dangling `client*` pointers into `clients_timeout_table` and caused permanent `g_lock` deadlocks or `fastlock_panic` crashes under both `server-threads 1` and `server-threads >= 2`. Added defensive cleanup in `blockClient()`, `freeClient()`, `removeClientFromTimeoutTable()`, and `handleBlockedClientsTimeout()`.
+- **Fork vs. `AsyncWorkQueue` deadlock (`#883`, `#794`):** Fixed lock-order inversion between `AsyncWorkQueue::m_mutex` and `g_forkLock` (`aeThreadOnline()`) during `BGSAVE` / `BGREWRITEAOF` / full-sync forks.
+- **Expired-keys counter & BGSAVE crash-loop (`#743`):** Fixed `KEYDB.MVCCRESTORE` treating `INVALID_EXPIRE` (`LLONG_MAX`) as a real TTL, fixed `restoreSnapshot()` not restoring `m_numexpires`, decremented `m_numexpires` when `prepOverwriteForSnapshot()` tombstones an expiring key, replaced the aborting `serverAssert(ckeysExpired == db->expireSize())` in `rdbSaveRio()` with warning + deferred parent recount, and added automatic expire counter repair on `rdbLoadRio()`.
+- **Eviction replica lock race:** Fixed unnamed temporary `std::unique_lock<fastlock>(replica->lock)` in `freeMemoryGetNotCountedMemory()`.
+- **Replication fd 0 close bug:** Initialized `master->repl_transfer_fd = -1` in `initMasterInfo()` and prevented double-close of `dfd` on early `syncWithMaster()` failure.
+- **Active-replica RDB metadata:** Copied `selected_db` in `MasterSaveInfo` copy constructor and assignment operator.
+- **String & expire correctness:** Fixed `SET ... KEEPTTL` preserving dead TTLs on logically expired keys (`#990`) and rejected `DECRBY ... LLONG_MIN` signed overflow (`#989`).
+- **Upstream post-`v6.3.4` commits:** Includes all 12 commits merged into `Snapchat/KeyDB` `main` after `v6.3.4` (including multi-client `SWAPDB` fixes, `blocked.cpp` panic diagnostics, 32-bit replication build fix, ARM64 PC fix, macOS `stat64` removal, and `USE_SYSTEM_*` build options).
+
+### Security Fixes (BSD-3 / MIT Provenance)
+- **Lua 5.1 runtime:** Fixed `CVE-2025-49844` (parser chunk-name GC UAF), `CVE-2025-46817` (`unpack` integer overflow & `luaH_getnum` `INT_MIN` bounds check), `CVE-2025-46819` (lexer long-string separator overflow & uninitialized `ls->t.token`), `CVE-2024-31449` / `#905` (`bit.tohex` `INT32_MIN` stack buffer overflow), `CVE-2024-46981` (full GC before `lua_close()` on `SCRIPT FLUSH`), and `CVE-2022-24834` (`cjson`/`cmsgpack`/`strbuf` integer/heap overflows).
+- **Networking & auth:** Fixed `CVE-2023-45145` (Unix socket `chmod()` before `listen()`), `CVE-2025-21605` (1 KiB output buffer cap for never-authenticated clients with KeyDB `replyAsync` support), `CVE-2025-48367` (retry transient per-connection `accept()` errors), and `CVE-2025-49112` (`setDeferredReply()` unsigned subtraction hardening).
+- **Data parsing & RDB `RESTORE`:** Fixed `CVE-2025-32023` (HyperLogLog sparse run-length overflow + truncated `XZERO` validation), `CVE-2022-36021` & `CVE-2024-31228` (glob matching exponential backtracking & recursion depth limit), `CVE-2026-25243` + Valkey PR `#3920` (malformed `RESTORE` zipmap length/overflow validation, zipmap/stream double-frees, and KeyDB `sds` `SDS_SSIZE_MAX` guard), and `CVE-2026-63639` (reject stream RDBs with shared NACKs across consumers).
+- **TLS:** Fixed `CVE-2026-56684` / `CVE-2026-81934` (`tlsProcessPendingData()` iterator UAF when `CLIENT KILL` closes another pending TLS connection).
+
+### Compatibility & Packaging
+- Server version bumped to `6.3.5` (`KEYDB_VERSION_NUM 0x00060305`).
+- Binary names (`keydb-server`, `keydb-cli`, `keydb-benchmark`, `keydb-check-rdb`, `keydb-check-aof`), configuration paths (`/etc/keydb/keydb.conf`), systemd unit, and Debian package names (`keydb`, `keydb-server`, `keydb-tools`, `keydb-sentinel`) are unchanged for drop-in upgrades from `6.3.4`.
+- Full patch provenance is documented in [`PATCHES.md`](PATCHES.md).

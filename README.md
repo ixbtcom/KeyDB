@@ -1,3 +1,30 @@
+# KeyDB 6.3.5 (`ixbtcom/KeyDB` Maintained Fork)
+
+> **Notice:** This repository (`ixbtcom/KeyDB`) is an independent, community-maintained fork of [`Snapchat/KeyDB`](https://github.com/Snapchat/KeyDB) continuing the 6.3.x release line. **This is not an official Snap Inc. / Snapchat release.** Upstream `Snapchat/KeyDB` published its last release (`v6.3.4`) in October 2023 and its last commit in April 2024.
+
+## What Changed Since `v6.3.4`
+
+- **Base:** Full `Snapchat/KeyDB` `main` history (`603ebb27f`), including the 12 post-`v6.3.4` upstream commits (`SWAPDB` multi-client fix, `blocked.cpp` panic diagnostics, 32-bit replication build fix, ARM64 PC fix, macOS `stat64` removal, optional `USE_SYSTEM_*` flags).
+- **Critical stability & concurrency fixes:**
+  - `clients_timeout_table` leak, UAF, and permanent `g_lock` deadlock on early unblock/disconnect (`#928`, `#924`, `#745`).
+  - `redisFork()` vs `AsyncWorkQueue` 3-way deadlock (`#883`, `#794`).
+  - `m_numexpires` counter drift and `BGSAVE` crash-loop in `active-replica` / `multi-master` (`#743`, `KEYDB.MVCCRESTORE`, `restoreSnapshot()`, `prepOverwriteForSnapshot()`).
+  - Eviction `replica->lock` temporary-lock race, `repl_transfer_fd = -1` (avoiding `close(0)`), `MasterSaveInfo::selected_db` copy fix, `SET ... KEEPTTL` expired-key fix (`#990`), and `DECRBY LLONG_MIN` overflow fix (`#989`).
+- **Security backports (strictly BSD-3-Clause / MIT / BSD-2-Clause):**
+  - Lua 5.1: `CVE-2025-49844`, `CVE-2025-46817`, `CVE-2025-46819`, `CVE-2024-31449` (`#905`), `CVE-2024-46981`, `CVE-2022-24834`.
+  - Network & auth: `CVE-2023-45145`, `CVE-2025-21605`, `CVE-2025-48367`, `CVE-2025-49112`.
+  - Data parsing, RDB `RESTORE` & TLS: `CVE-2025-32023`, `CVE-2022-36021`, `CVE-2024-31228`, `CVE-2026-25243` (+ Valkey PR `#3920`), `CVE-2026-63639`, `CVE-2026-56684`.
+- See [`PATCHES.md`](PATCHES.md) for the complete source/commit/license provenance table and [`CHANGELOG.md`](CHANGELOG.md) for release notes.
+
+## Scope of Support & Compatibility
+
+- **Drop-in replacement for KeyDB 6.3.4:** Binary names (`keydb-server`, `keydb-cli`, `keydb-benchmark`, `keydb-check-rdb`, `keydb-check-aof`), configuration files (`/etc/keydb/keydb.conf`), systemd units, and Debian package names (`keydb-*`) are unchanged.
+- **Wire & RDB compatibility:** Fully compatible with KeyDB `6.3.4` in mixed-version `active-replica` `multi-master` rings and bidirectional `dump.rdb` upgrade/rollback.
+- **Tested focus:** Linux (`x86_64`), `active-replica` + `multi-master`, `server-threads >= 2`, Streams + consumer groups, blocking commands, Lua scripting, RDB persistence, and TLS (`BUILD_TLS=yes USE_SYSTEMD=yes ENABLE_FLASH=no`).
+- **Low-priority / not actively maintained here:** FLASH (RocksDB storage provider), AOF, Sentinel, and Redis Cluster mode remain upstream code without active feature development in this fork.
+
+---
+
 ![Current Release](https://img.shields.io/github/release/JohnSully/KeyDB.svg)
 ![CI](https://github.com/JohnSully/KeyDB/workflows/CI/badge.svg?branch=unstable)
 [![StackShare](http://img.shields.io/badge/tech-stack-0690fa.svg?style=flat)](https://stackshare.io/eq-alpha-technology-inc/eq-alpha-technology-inc)

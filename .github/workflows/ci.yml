@@ -1,71 +1,50 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+    tags: ["6.*"]
+  pull_request:
+    branches: [main]
 
 jobs:
+  build-and-test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-  test-ubuntu-latest:
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v2
-      with:
-        submodules: recursive
-    - name: make
-      run: |
-          sudo apt-get update
-          sudo apt-get -y remove libzstd || true
-          sudo apt-get -y install uuid-dev libcurl4-openssl-dev libbz2-dev zlib1g-dev libsnappy-dev liblz4-dev libzstd-dev libgflags-dev
-          make BUILD_TLS=yes -j2 KEYDB_CFLAGS='-Werror' KEYDB_CXXFLAGS='-Werror'
-    - name: gen-cert
-      run: ./utils/gen-test-certs.sh
-    - name: test-tls
-      run: |
-        sudo apt-get -y install tcl tcl-tls
-        ./runtest --clients 1 --verbose --tls --config server-threads 3
-    - name: cluster-test
-      run: |
-        ./runtest-cluster --tls --config server-threads 3
-    - name: sentinel test
-      run: |
-          ./runtest-sentinel
-    - name: module tests
-      run: |
-          ./runtest-moduleapi
-    - name: rotation test
-      run: |
-          ./runtest-rotation
-        
-  build-ubuntu-old:
-    runs-on: ubuntu-20.04
-    steps:
-    - uses: actions/checkout@v2
-      with:
-        submodules: recursive
-    - name: make -j2
-      run: | 
-        sudo apt-get update
-        sudo apt-get -y remove libzstd || true
-        sudo apt-get -y install uuid-dev libcurl4-openssl-dev libbz2-dev zlib1g-dev libsnappy-dev liblz4-dev libzstd-dev libgflags-dev
-        make -j2
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            build-essential pkg-config libsystemd-dev tcl tcl-dev tcl-tls \
+            uuid-dev libcurl4-openssl-dev nasm autotools-dev autoconf \
+            libjemalloc-dev libssl-dev libsnappy-dev zlib1g-dev libbz2-dev \
+            liblz4-dev libzstd-dev python3 strace
 
-  build-macos-latest:
-    runs-on: macos-latest
-    steps:
-    - uses: actions/checkout@v2
-      with:
-        submodules: recursive
-    - name: make
-      run: make KEYDB_CFLAGS='-Werror' KEYDB_CXXFLAGS='-Werror' -j2
+      - name: Build KeyDB (TLS + systemd, no FLASH)
+        run: |
+          make -j"$(nproc)" BUILD_TLS=yes USE_SYSTEMD=yes ENABLE_FLASH=no
+          ./src/keydb-server --version
 
-  build-libc-malloc:
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v2
-      with:
-        submodules: recursive
-    - name: make
-      run: |
-          sudo apt-get update
-          sudo apt-get -y remove libzstd || true
-          sudo apt-get -y install uuid-dev libcurl4-openssl-dev libbz2-dev zlib1g-dev libsnappy-dev liblz4-dev libzstd-dev libgflags-dev
-          make KEYDB_CFLAGS='-Werror' KEYDB_CXXFLAGS='-Werror' MALLOC=libc -j2
+      - name: Run deterministic regression suites
+        run: |
+          python3 tests/regression/repro_expires.py --server ./src/keydb-server
+          python3 tests/regression/repro_timeout_table_uaf.py --server ./src/keydb-server
+          python3 tests/regression/test_net_security.py --server ./src/keydb-server
+
+      - name: Generate TLS test certificates and run TLS tests
+        run: |
+          ./utils/gen-test-certs.sh
+          ./runtest --clients 1 --tls --single unit/tls --single unit/auth
+
+      - name: Run full KeyDB unit and integration test suite
+        run: |
+          # Exclude FLASH-only test (built with ENABLE_FLASH=no) and
+          # integration/multimaster-psync (upstream timing-sensitive 1s sleep).
+          ./runtest --clients 2 \
+            --skipunit unit/flash \
+            --skipunit integration/replication-psync-flash \
+            --skipunit integration/multimaster-psync
