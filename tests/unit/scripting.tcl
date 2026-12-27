@@ -500,6 +500,12 @@ start_server {tags {"scripting"}} {
         assert_equal ok $res
     }
 
+    test {EVAL - lua bit.tohex INT32_MIN regression (CVE-2024-31449)} {
+        set res [r eval {return bit.tohex(65535, -2147483648)} 0]
+        r ping
+        set res
+    } {0000FFFF}
+
     test {EVAL does not leak in the Lua stack} {
         r set x 0
         # Use a non blocking client to speedup the loop.
