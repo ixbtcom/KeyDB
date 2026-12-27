@@ -173,7 +173,7 @@ start_server {tags {"tls"} overrides {tls-rotation yes}} {
 
             foreach id $ids {
                 wait_for_condition 50 100 {
-                    [regexp "id=$id [^\n]* qbuf=(\\d+)" [r client list] -> qbuf]
+                    [regexp "id=$id \[^\n\]* qbuf=(\\d+)" [r client list] -> qbuf]
                     && $qbuf >= $head_len
                 } else {
                     fail "The server did not read the start of the argument"
@@ -186,15 +186,18 @@ start_server {tags {"tls"} overrides {tls-rotation yes}} {
                 append kill "CLIENT KILL ID $id\r\n"
             }
             set pid [srv 0 pid]
-            pause_process $pid
+            exec kill -SIGSTOP $pid
             set first 1
-            foreach rd $clients {
-                $rd write $tail
-                $rd write [expr {$first ? $kill : "PING\r\n"}]
-                $rd flush
-                set first 0
-            }
-            resume_process $pid
+            set send_err [catch {
+                foreach rd $clients {
+                    $rd write $tail
+                    $rd write [expr {$first ? $kill : "PING\r\n"}]
+                    $rd flush
+                    set first 0
+                }
+            } err]
+            catch {exec kill -SIGCONT $pid}
+            if {$send_err} { error $err }
 
             set rd [lindex $clients 0]
             assert_equal [expr {$head_len+$tail_len}] [string length [$rd read]]
