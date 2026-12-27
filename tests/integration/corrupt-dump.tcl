@@ -32,7 +32,7 @@ test {corrupt payload: zipmap value length integer overflow (Valkey PR #3920)} {
     start_server [list overrides [list loglevel verbose use-exit-on-panic yes crash-memcheck-enabled no]] {
         r debug set-skip-checksum-validation 1
         catch {
-            r restore key 0 "\x09\x0c\x01\x03\x66\x6f\x6f\xfe\xff\xff\xff\xff\x01\xff\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            r restore key 0 "\x09\x0c\x01\x03\x66\x6f\x6f\xfe\xff\xff\xff\xff\x01\xff\x09\x00\x00\x00\x00\x00\x00\x00\x00\x00"
         } err
         assert_match "*Bad data format*" $err
         verify_log_message 0 "*Zipmap integrity check failed*" 0

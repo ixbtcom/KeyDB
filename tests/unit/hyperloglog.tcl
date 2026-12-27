@@ -4,7 +4,7 @@ start_server {tags {"hll"}} {
         # to HLL_REGISTERS (16384) without per-opcode overflow checking.
         set hll [binary format cccc 72 89 76 76]
         append hll [binary format cccc 1 0 0 0]
-        append hll [binary format cccccccc 0 0 0 0 0 0 0 0]
+        append hll [binary format cccccccc 0 0 0 0 0 0 0 0x80]
         append hll [string repeat [binary format cc 0x7f 0xff] 262145]
 
         r set hll_overflow $hll
