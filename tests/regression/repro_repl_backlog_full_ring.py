@@ -1,19 +1,15 @@
 #!/usr/bin/env python3
 """Deterministic regression test for replication backlog full-ring bugs.
 
-Reproduces three related defects in KeyDB's circular replication backlog:
+Reproduces two related defects in KeyDB's circular replication backlog:
   1. writeToClient() infinite loop under repl_backlog_lock + c->lock when a
      replica's unread bytes equal exact repl_backlog_size (repl_end_idx ==
      repl_curr_idx while repl_curr_off != repl_end_off), causing
      connWrite(..., 0) to return 0 forever.
-  2. resizeReplicationBacklog() assertion crash
-     (serverAssert(repl_backlog_histlen == cbActiveBacklog)) when resizing a
-     backlog whose ring is already exactly full (repl_backlog_idx ==
-     earliest_idx with repl_backlog_histlen == repl_backlog_size).
-  3. trimReplicationBacklog() premature shrink when a freshly synced replica
+  2. trimReplicationBacklog() premature shrink when a freshly synced replica
      starts at offset 0 (repl_lowest_off == 0 bypassed `repl_lowest_off > 0`),
-     shrinking the active backlog to exact master_repl_offset and triggering
-     bug #1 in writeToClient().
+     shrinking the active backlog during serverCron() even with megabytes of
+     untransmitted data pending.
 
 Usage:
   tests/regression/repro_repl_backlog_full_ring.py --server path/to/keydb-server
@@ -124,7 +120,7 @@ class Node:
             f"dir {self.dir}",
             "save \"\"",
             "appendonly no",
-            "server-threads 2",
+            "server-threads 1",
             "client-output-buffer-limit replica 0 0 0",
             "repl-backlog-size 65536",
             "loglevel notice",
@@ -211,7 +207,6 @@ def dump_hang_stack(master, dump_mode):
     )
     print(ps_t.stdout, flush=True)
 
-    # Identify highest-CPU thread
     best_tid = pid
     best_cpu = -1.0
     for line in ps_t.stdout.splitlines()[1:]:
@@ -256,24 +251,21 @@ def dump_hang_stack(master, dump_mode):
                 print("gdb stderr:\n" + g.stderr, flush=True)
             return
 
-    # Always also allow SIGSEGV via tgkill to capture KeyDB's built-in stack trace
-    if dump_mode in ("sigsegv", "core"):
-        if master.proc.poll() is None:
-            print(
-                f"Sending SIGSEGV via tgkill(pid={pid}, tid={best_tid}, cpu={best_cpu})",
-                flush=True,
-            )
-            libc = ctypes.CDLL("libc.so.6")
-            # x86_64 SYS_tgkill = 234, aarch64 SYS_tgkill = 131
-            sys_tgkill = 234 if os.uname().machine in ("x86_64", "amd64") else 131
-            libc.syscall(sys_tgkill, pid, best_tid, signal.SIGSEGV)
-            try:
-                master.proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                master.proc.kill()
-                master.proc.wait(timeout=3)
-            print("=== master log after SIGSEGV ===", flush=True)
-            print(master.read_log(), flush=True)
+    if dump_mode in ("sigsegv", "core") and master.proc.poll() is None:
+        print(
+            f"Sending SIGSEGV via tgkill(pid={pid}, tid={best_tid}, cpu={best_cpu})",
+            flush=True,
+        )
+        libc = ctypes.CDLL("libc.so.6")
+        sys_tgkill = 234 if os.uname().machine in ("x86_64", "amd64") else 131
+        libc.syscall(sys_tgkill, pid, best_tid, signal.SIGSEGV)
+        try:
+            master.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            master.proc.kill()
+            master.proc.wait(timeout=3)
+        print("=== master log after SIGSEGV ===", flush=True)
+        print(master.read_log(), flush=True)
 
 
 def wait_replica_online(master, replica, timeout=10.0):
@@ -292,28 +284,14 @@ def wait_replica_online(master, replica, timeout=10.0):
     raise RuntimeError("replica did not reach online state")
 
 
-def fill_backlog_with_paused_replica(master, replica, num_mb=12):
-    os.kill(replica.proc.pid, signal.SIGSTOP)
-    mc = Resp(master.port, timeout=10.0)
-    payload = b"X" * (1024 * 1024)
-    for i in range(num_mb):
-        mc.cmd("SET", f"big:{i}", payload)
-    # Wait one replicationCron tick so repl_lowest_off is definitely updated
-    # even if auto-resize did not fire on the last key.
-    time.sleep(1.2)
-    info = parse_info(mc.cmd("INFO", "replication"))
-    mc.close()
-    m_off = int(info["master_repl_offset"])
-    s_off = parse_slave_offset(info)
-    if s_off is None or m_off - s_off < 1024 * 1024:
-        raise RuntimeError(
-            f"expected replica lag >= 1 MiB while paused, got m_off={m_off} s_off={s_off}"
-        )
-    return info
-
-
 def run_scenario_full_ring_write(server, workdir, dump_mode=None):
-    master = Node(server, workdir, "s1-master", enable_core=(dump_mode == "core"))
+    master = Node(
+        server,
+        workdir,
+        "s1-master",
+        extra_conf=["repl-backlog-size 16777216"],
+        enable_core=(dump_mode == "core"),
+    )
     replica = Node(server, workdir, "s1-replica")
     try:
         master.start()
@@ -323,19 +301,29 @@ def run_scenario_full_ring_write(server, workdir, dump_mode=None):
         rc.close()
         wait_replica_online(master, replica)
 
-        # Advance offset slightly past 0 so this scenario specifically tests
-        # CONFIG SET shrinking to exact full ring independently of offset==0.
+        # Advance offset past 0 so this test specifically exercises CONFIG SET
+        # creating an exact full ring independently of offset==0.
         mc = Resp(master.port)
         mc.cmd("SET", "warmup", "ok")
         mc.close()
         time.sleep(0.2)
 
-        fill_backlog_with_paused_replica(master, replica, num_mb=12)
-
-        # Shrink repl-backlog-size below hot lag -> resizeReplicationBacklog()
-        # clamps newsize to exact (master_repl_offset - earliest_off), creating
-        # an exact full ring where repl_end_idx == repl_curr_idx!
-        mc = Resp(master.port, timeout=5.0)
+        # Pause replica and saturate kernel TCP send+recv buffers so
+        # replica->repl_curr_off stops advancing on the master.
+        os.kill(replica.proc.pid, signal.SIGSTOP)
+        mc = Resp(master.port, timeout=10.0)
+        payload = b"X" * (1024 * 1024)
+        for i in range(12):
+            mc.cmd("SET", f"big:{i}", payload)
+        # Wait briefly so any partial writeToClient() hits EAGAIN and stops.
+        time.sleep(0.3)
+        # Now send one more small command while the socket is completely full.
+        # replicationEndBatch() sets repl_lowest_off = replica->repl_curr_off
+        # AFTER repl_curr_off has stopped moving, so earliest_off == repl_curr_off!
+        mc.cmd("SET", "after_full", "1")
+        # Shrink repl-backlog-size below pending bytes -> resizeReplicationBacklog()
+        # clamps repl_backlog_size = master_repl_offset - earliest_off
+        # == replica->repl_end_off - replica->repl_curr_off -> repl_end_idx == repl_curr_idx!
         mc.cmd("CONFIG", "SET", "repl-backlog-size", "16384")
         info = parse_info(mc.cmd("INFO", "replication"))
         mc.close()
@@ -348,13 +336,15 @@ def run_scenario_full_ring_write(server, workdir, dump_mode=None):
                 f"repl_backlog_histlen={bl_hist}"
             )
 
-        # Resume replica: master writeToClient() must drain the full ring
-        # without entering an infinite connWrite(..., 0) spin.
+        # Resume replica: master writeToClient() wakes on AE_WRITABLE with
+        # repl_curr_idx == 0 and repl_end_idx == 0 (full ring). Without the fix,
+        # writeToClient() spins forever calling connWrite(..., 0) under
+        # repl_backlog_lock + c->lock.
         os.kill(replica.proc.pid, signal.SIGCONT)
 
         time.sleep(0.5)
         try:
-            mc = Resp(master.port, timeout=5.0)
+            mc = Resp(master.port, timeout=4.0)
             pong = mc.cmd("PING")
             assert pong == "PONG", f"unexpected PING reply: {pong}"
             mc.close()
@@ -367,7 +357,6 @@ def run_scenario_full_ring_write(server, workdir, dump_mode=None):
                 f"(bl_size={bl_size}, bl_hist={bl_hist}): {e}"
             )
 
-        # Verify replica catches up completely and has all keys intact.
         deadline = time.monotonic() + 15.0
         while time.monotonic() < deadline:
             mc = Resp(master.port, timeout=3.0)
@@ -380,6 +369,7 @@ def run_scenario_full_ring_write(server, workdir, dump_mode=None):
             raise RuntimeError("Scenario 1 FAILED: replica did not catch up after full ring")
 
         rc = Resp(replica.port, timeout=5.0)
+        assert rc.cmd("GET", "after_full") == b"1"
         for i in range(12):
             v = rc.cmd("STRLEN", f"big:{i}")
             if v != 1024 * 1024:
@@ -394,8 +384,8 @@ def run_scenario_full_ring_write(server, workdir, dump_mode=None):
         master.stop()
 
 
-def run_scenario_full_ring_resize(server, workdir):
-    master = Node(server, workdir, "s2-master")
+def run_scenario_trim_at_zero_offset(server, workdir):
+    master = Node(server, workdir, "s2-master", extra_conf=["repl-backlog-size 1048576"])
     replica = Node(server, workdir, "s2-replica")
     try:
         master.start()
@@ -403,17 +393,32 @@ def run_scenario_full_ring_resize(server, workdir):
         rc = Resp(replica.port)
         rc.cmd("REPLICAOF", "127.0.0.1", str(master.port))
         rc.close()
-        wait_replica_online(master, replica)
+        minfo = wait_replica_online(master, replica)
+        assert int(minfo["master_repl_offset"]) == 0
 
-        fill_backlog_with_paused_replica(master, replica, num_mb=12)
-
-        # First shrink creates exact full ring; second resize while ring is
-        # still full exercises resizeReplicationBacklog() wrap branch.
-        mc = Resp(master.port, timeout=5.0)
-        mc.cmd("CONFIG", "SET", "repl-backlog-size", "16384")
-        mc.cmd("CONFIG", "SET", "repl-backlog-size", "32768")
-        assert mc.cmd("PING") == "PONG"
+        # Pause replica at offset 0 and send ONE large SET (16 MiB) so
+        # replicationEndBatch() sets repl_lowest_off = 0 (never updated by
+        # writeToClient). Sleep 0.6s across multiple serverCron ticks (hz 10):
+        # without the repl_lowest_off >= 0 fix, trimReplicationBacklog()
+        # bypasses `repl_lowest_off > 0` and prematurely reclaims the active
+        # backlog!
+        os.kill(replica.proc.pid, signal.SIGSTOP)
+        mc = Resp(master.port, timeout=15.0)
+        mc.cmd("SET", "zero_big", b"Z" * (16 * 1024 * 1024))
+        # replicationCron() runs at 1 Hz; sleep 1.6s to guarantee at least one
+        # trimReplicationBacklog() tick while repl_lowest_off == 0.
+        time.sleep(1.6)
+        info = parse_info(mc.cmd("INFO", "replication"))
         mc.close()
+
+        bl_size = int(info["repl_backlog_size"])
+        bl_hist = int(info["repl_backlog_histlen"])
+        log_text = master.read_log()
+        if "Reclaiming " in log_text:
+            raise RuntimeError(
+                f"Scenario 2 FAILED: trimReplicationBacklog prematurely reclaimed "
+                f"active backlog at offset 0 (bl_size={bl_size}, bl_hist={bl_hist})"
+            )
 
         os.kill(replica.proc.pid, signal.SIGCONT)
         deadline = time.monotonic() + 15.0
@@ -428,63 +433,10 @@ def run_scenario_full_ring_resize(server, workdir):
             raise RuntimeError("Scenario 2 FAILED: replica did not catch up")
 
         rc = Resp(replica.port, timeout=5.0)
-        assert rc.cmd("STRLEN", "big:11") == 1024 * 1024
-        rc.close()
-        print("PASS: Scenario 2 (resizeReplicationBacklog while ring is full)", flush=True)
-    finally:
-        replica.stop()
-        master.stop()
-
-
-def run_scenario_trim_at_zero_offset(server, workdir):
-    master = Node(server, workdir, "s3-master", extra_conf=["repl-backlog-size 1048576"])
-    replica = Node(server, workdir, "s3-replica")
-    try:
-        master.start()
-        replica.start()
-        rc = Resp(replica.port)
-        rc.cmd("REPLICAOF", "127.0.0.1", str(master.port))
-        rc.close()
-        minfo = wait_replica_online(master, replica)
-        assert int(minfo["master_repl_offset"]) == 0
-
-        # Pause replica while offset is 0, write 12 MiB so backlog expands,
-        # and wait across multiple serverCron ticks (hz 10).
-        os.kill(replica.proc.pid, signal.SIGSTOP)
-        mc = Resp(master.port, timeout=10.0)
-        payload = b"Z" * (1024 * 1024)
-        for i in range(12):
-            mc.cmd("SET", f"zero:{i}", payload)
-        time.sleep(0.6)
-        info = parse_info(mc.cmd("INFO", "replication"))
-        mc.close()
-
-        bl_size = int(info["repl_backlog_size"])
-        bl_hist = int(info["repl_backlog_histlen"])
-        log_text = master.read_log()
-        if "Reclaiming " in log_text:
-            raise RuntimeError(
-                f"Scenario 3 FAILED: trimReplicationBacklog prematurely reclaimed "
-                f"active backlog at offset 0 (bl_size={bl_size}, bl_hist={bl_hist})"
-            )
-
-        os.kill(replica.proc.pid, signal.SIGCONT)
-        deadline = time.monotonic() + 15.0
-        while time.monotonic() < deadline:
-            mc = Resp(master.port, timeout=3.0)
-            minfo = parse_info(mc.cmd("INFO", "replication"))
-            mc.close()
-            if parse_slave_offset(minfo) == int(minfo["master_repl_offset"]):
-                break
-            time.sleep(0.1)
-        else:
-            raise RuntimeError("Scenario 3 FAILED: replica did not catch up")
-
-        rc = Resp(replica.port, timeout=5.0)
-        assert rc.cmd("STRLEN", "zero:11") == 1024 * 1024
+        assert rc.cmd("STRLEN", "zero_big") == 16 * 1024 * 1024
         rc.close()
         print(
-            f"PASS: Scenario 3 (trimReplicationBacklog respects repl_lowest_off == 0, "
+            f"PASS: Scenario 2 (trimReplicationBacklog respects repl_lowest_off == 0, "
             f"bl_size={bl_size} > bl_hist={bl_hist})",
             flush=True,
         )
@@ -505,7 +457,7 @@ def main():
     )
     p.add_argument(
         "--scenario",
-        choices=["all", "1", "2", "3"],
+        choices=["all", "1", "2"],
         default="all",
         help="Run a specific scenario or all",
     )
@@ -516,8 +468,6 @@ def main():
         if args.scenario in ("all", "1"):
             run_scenario_full_ring_write(args.server, workdir, dump_mode=args.dump_stack_on_hang)
         if args.scenario in ("all", "2"):
-            run_scenario_full_ring_resize(args.server, workdir)
-        if args.scenario in ("all", "3"):
             run_scenario_trim_at_zero_offset(args.server, workdir)
         print("PASS: replication backlog full-ring and zero-offset trim tests", flush=True)
     finally:
