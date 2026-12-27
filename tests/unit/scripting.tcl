@@ -447,6 +447,59 @@ start_server {tags {"scripting"}} {
         assert {$rand2 ne $rand3}
     }
 
+    test {EVAL - Test table unpack with invalid indexes (CVE-2025-46817)} {
+        catch {r eval { return {unpack({1,2,3}, -2, 2147483647)} } 0} e
+        assert_match {*too many results to unpack*} $e
+        catch {r eval { return {unpack({1,2,3}, 0, 2147483647)} } 0} e
+        assert_match {*too many results to unpack*} $e
+        catch {r eval { return {unpack({1,2,3}, -2147483648, -2)} } 0} e
+        assert_match {*too many results to unpack*} $e
+        set res [r eval { return {unpack({1,2,3}, -1, -2)} } 0]
+        assert_match {} $res
+        set res [r eval { return {unpack({1,2,3}, 1, -1)} } 0]
+        assert_match {} $res
+
+        set res [r eval {
+            local function unpack_to_list(t, i, j)
+                local n, v = select('#', unpack(t, i, j)), {unpack(t, i, j)}
+                for k = 1, n do v[k] = v[k] or '_NIL_' end
+                v.n = n
+                return v
+            end
+            return unpack_to_list({1,2,3}, -1, 5)
+        } 0]
+        assert_match {_NIL_ _NIL_ 1 2 3 _NIL_ _NIL_} $res
+
+        set res [r eval {
+            local function unpack_to_list(t, i, j)
+                local n, v = select('#', unpack(t, i, j)), {unpack(t, i, j)}
+                for k = 1, n do v[k] = v[k] or '_NIL_' end
+                v.n = n
+                return v
+            end
+            return unpack_to_list({1,2,3}, -2147483648, -2147483646)
+        } 0]
+        assert_match {_NIL_ _NIL_ _NIL_} $res
+    }
+
+    test {EVAL - Parser anchors chunk name across GC and handles long strings (CVE-2025-49844, CVE-2025-46819)} {
+        set res [r eval {
+            local sep = string.rep('=', 4096)
+            local code = 'return [' .. sep .. '[ok]' .. sep .. ']'
+            for i = 1, 50 do
+                collectgarbage('setpause', 100)
+                collectgarbage('setstepmul', 1000)
+                local fn = assert(loadstring(code, 'chunk_' .. string.rep('x', 1024) .. i))
+                assert(fn() == 'ok')
+            end
+            collectgarbage('collect')
+            local bad, err = loadstring('return [===unterminated')
+            assert(bad == nil and err ~= nil)
+            return 'ok'
+        } 0]
+        assert_equal ok $res
+    }
+
     test {EVAL does not leak in the Lua stack} {
         r set x 0
         # Use a non blocking client to speedup the loop.
