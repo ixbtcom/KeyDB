@@ -52,3 +52,12 @@ All 12 commits from `Snapchat/KeyDB` `main` (`de3c218a0..603ebb27f`, BSD-3-Claus
 | `Snapchat/KeyDB` PR #987 | `Snapchat/KeyDB#987` | **Rejected (license)** | Copies Redis `unstable` commit `c0a83262a` (RSALv2/SSPLv1). Cluster Bus CVE-2026-136156 is deferred to a future BSD-3 port from Valkey `e47ceb7acfd9`/`b5338882d16f`/`1671cf9bbedf`. |
 | `prevent jemalloc active defrag stagnation` | `SEObserver/KeyDB@5013dae55b` | **Deferred** | Valid heuristic improvement for vendored jemalloc 5.2.1, deferred because `activedefrag` is disabled by default. |
 | Lua metatable / `lua-enable-insecure-api` hardening (CVE-2025-46818) | `valkey-io/valkey@f72706626` (`script_lua.c`) | **Deferred** | Changes default Lua API surface (`getfenv`/`setfenv`/`newproxy`); evaluate separately for compatibility with existing user scripts. |
+
+## Backlog for 6.3.6
+
+Tracked candidates and upstream defects intentionally kept out of `6.3.5` scope:
+
+1. **`updateReplBacklogSize()` dynamic-backlog overwrite (`src/config.cpp:2581`):** `g_pserver->repl_backlog_size = prev;` resets a dynamically expanded `repl_backlog_size` back to the prior `repl_backlog_config_size` right before calling `resizeReplicationBacklog()`, which can trigger a `serverAssert(g_pserver->repl_backlog_histlen == cbActiveBacklog)` crash if `CONFIG SET repl-backlog-size` is executed while the backlog is temporarily grown past its configured size.
+2. **Cluster Bus hardening (`CVE-2026-136156`):** Clean BSD-3 port from Valkey (`e47ceb7acfd9`, `b5338882d16f`, `1671cf9bbedf`) for deployments using Redis Cluster mode.
+3. **Lua sandbox hardening (`CVE-2025-46818`):** Backport `lua-enable-insecure-api` and metatable isolation from Valkey `f72706626` (`script_lua.c`) after verifying script compatibility.
+4. **jemalloc active defrag stagnation (`SEObserver/KeyDB@5013dae55b`):** Evaluate and test under `activedefrag yes` workloads.
