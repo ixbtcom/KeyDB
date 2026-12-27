@@ -112,6 +112,11 @@ void setGenericCommand(client *c, int flags, robj *key, robj *val, robj *expire,
         if (getGenericCommand(c) == C_ERR) return;
     }
 
+    /* KEEPTTL carries the existing expire over to the new value. If the key is
+     * already logically expired but not reclaimed yet, drop it first, otherwise the
+     * dead expire is moved onto the new value and the write is lost on the next read. */
+    if (flags & OBJ_KEEPTTL) expireIfNeeded(c->db, key);
+
     genericSetKey(c,c->db,key, val,flags & OBJ_KEEPTTL,1);
     g_pserver->dirty++;
     notifyKeyspaceEvent(NOTIFY_STRING,"set",key,c->db->id);
@@ -637,6 +642,12 @@ void decrbyCommand(client *c) {
     long long incr;
 
     if (getLongLongFromObjectOrReply(c, c->argv[2], &incr, NULL) != C_OK) return;
+    /* -LLONG_MIN does not fit in a long long and wraps back to LLONG_MIN, which
+     * would let the overflow check in incrDecrCommand() pass and store a wrong value. */
+    if (incr == LLONG_MIN) {
+        addReplyError(c, "decrement would overflow");
+        return;
+    }
     incrDecrCommand(c,-incr);
 }
 
