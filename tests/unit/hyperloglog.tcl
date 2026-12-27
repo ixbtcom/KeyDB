@@ -1,4 +1,31 @@
 start_server {tags {"hll"}} {
+    test {CVE-2025-32023: sparse HLL XZERO run-length int wrap is rejected} {
+        # 262145 XZERO(16384) opcodes = 512 KiB; wraps 32-bit signed idx back
+        # to HLL_REGISTERS (16384) without per-opcode overflow checking.
+        set hll [binary format cccc 72 89 76 76]
+        append hll [binary format cccc 1 0 0 0]
+        append hll [binary format cccccccc 0 0 0 0 0 0 0 0]
+        append hll [string repeat [binary format cc 0x7f 0xff] 262145]
+
+        r set hll_overflow $hll
+        r pfadd hll_merge_source hi
+        assert_error {*INVALIDOBJ*} {r pfcount hll_overflow}
+        assert_error {*INVALIDOBJ*} {r pfmerge fail_target hll_overflow hll_merge_source}
+        assert_error {*INVALIDOBJ*} {r pfadd hll_overflow foo}
+        assert_error {*INVALIDOBJ*} {r pfdebug todense hll_overflow}
+    }
+
+    test {Corrupted sparse HyperLogLogs are detected: Truncated XZERO at tail} {
+        r del hll_trunc
+        r pfadd hll_trunc
+        r setrange hll_trunc 15 "\x80\x3f\x3f\x3f\x3e\x7f"
+        assert_error {*INVALIDOBJ*} {r pfadd hll_trunc a}
+        assert_error {*INVALIDOBJ*} {r pfcount hll_trunc}
+        assert_error {*INVALIDOBJ*} {r pfmerge hll_trunc hll_trunc}
+        assert_error {*INVALIDOBJ*} {r pfdebug todense hll_trunc}
+        assert_error {*INVALIDOBJ*} {r pfdebug decode hll_trunc}
+    }
+
     test {HyperLogLog self test passes} {
         catch {r pfselftest} e
         set e
