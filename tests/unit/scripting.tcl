@@ -529,6 +529,37 @@ start_server {tags {"scripting"}} {
         assert_equal PONG [r ping]
     }
 
+    test {EVAL - cjson and cmsgpack smoke test (CVE-2022-24834)} {
+        set res [r eval {
+            local some_map = {
+                s1="Some string",
+                n1=100,
+                a1={"Some","String","Array"},
+                nil1=nil,
+                b1=true,
+                b2=false
+            }
+            local encoded = cjson.encode(some_map)
+            local decoded = cjson.decode(encoded)
+            assert(decoded.s1 == "Some string" and decoded.n1 == 100 and decoded.b1 == true and decoded.b2 == false)
+            cjson.encode_keep_buffer(false)
+            decoded = cjson.decode(cjson.encode(some_map))
+            assert(decoded.s1 == "Some string")
+            cjson.encode_keep_buffer(true)
+
+            local str_long = string.rep("x", 100000)
+            local mp = cmsgpack.pack("a", str_long, 123456789)
+            local off, v1 = cmsgpack.unpack_limit(mp, 1, 0)
+            assert(v1 == "a" and off > 0)
+            local off2, v2 = cmsgpack.unpack_limit(mp, 1, off)
+            assert(v2 == str_long and off2 > off)
+            local off3, v3 = cmsgpack.unpack_limit(mp, 1, off2)
+            assert(v3 == 123456789 and off3 == -1)
+            return 'ok'
+        } 0]
+        assert_equal ok $res
+    }
+
     test {EVAL does not leak in the Lua stack} {
         r set x 0
         # Use a non blocking client to speedup the loop.
