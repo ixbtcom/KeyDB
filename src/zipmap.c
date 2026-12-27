@@ -405,7 +405,11 @@ int zipmapValidateIntegrity(unsigned char *zm, size_t size, int deep) {
 
         /* read the field name length */
         l = zipmapDecodeLength(p);
+        /* Lengths below ZIPMAP_BIGLEN must use the one-byte encoding. */
+        if (l < ZIPMAP_BIGLEN && s != 1)
+            return 0;
         p += s; /* skip the encoded field size */
+        if ((uint64_t)l > (uint64_t)(zm + size - 1 - p)) return 0;
         p += l; /* skip the field */
 
         /* make sure the entry doesn't rech outside the edge of the zipmap */
@@ -420,9 +424,13 @@ int zipmapValidateIntegrity(unsigned char *zm, size_t size, int deep) {
 
         /* read the value length */
         l = zipmapDecodeLength(p);
-        p += s; /* skip the encoded value size*/
+        /* Lengths below ZIPMAP_BIGLEN must use the one-byte encoding. */
+        if (l < ZIPMAP_BIGLEN && s != 1)
+            return 0;
+        p += s;   /* skip the encoded value size */
         e = *p++; /* skip the encoded free space (always encoded in one byte) */
-        p += l+e; /* skip the value and free space */
+        if ((uint64_t)l + e > (uint64_t)(zm + size - 1 - p)) return 0;
+        p += l + e; /* skip the value and free space */
         count++;
 
         /* make sure the entry doesn't rech outside the edge of the zipmap */

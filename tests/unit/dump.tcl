@@ -93,6 +93,38 @@ start_server {tags {"dump"}} {
         set e
     } {*syntax*}
 
+    test {RESTORE rejects a payload with an overflowing string size (CVE-2026-25243)} {
+        r debug set-skip-checksum-validation 1
+        set encoded "\x00\x81\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xF7\x09\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+        catch {r restore overflow 0 $encoded} err
+        r debug set-skip-checksum-validation 0
+        set err
+    } {*Bad data format*}
+
+    test {RESTORE rejects stream with shared NACK across consumers (CVE-2026-63639)} {
+        r del mystream
+        r xadd mystream 1-1 f v
+        r xadd mystream 2-1 f v
+        r xgroup create mystream grp 0
+        r xreadgroup group grp consumer1 count 1 streams mystream ">"
+        r xreadgroup group grp consumer2 count 1 streams mystream ">"
+
+        set dump [r dump mystream]
+        r del mystream
+        set id_2_1 "\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x01"
+        set id_1_1 "\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x01"
+        set last_pos [string last $id_2_1 $dump]
+        if {$last_pos == -1} {
+            fail "Could not find message ID 2-1 in dump"
+        }
+        set corrupt_dump [string replace $dump $last_pos [expr {$last_pos + 15}] $id_1_1]
+
+        r debug set-skip-checksum-validation 1
+        catch {r restore mystream 0 $corrupt_dump} err
+        r debug set-skip-checksum-validation 0
+        assert_match {*Bad data format*} $err
+    }
+
     test {DUMP of non existing key returns nil} {
         r dump nonexisting_key
     } {}
