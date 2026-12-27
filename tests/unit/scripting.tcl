@@ -506,6 +506,29 @@ start_server {tags {"scripting"}} {
         set res
     } {0000FFFF}
 
+    test {SCRIPT FLUSH with pending userdata finalizers (CVE-2024-46981)} {
+        r eval {
+            collectgarbage('stop')
+            for i = 1, 200 do
+                local u = newproxy(true)
+                getmetatable(u).__gc = function() end
+            end
+            return 'ok'
+        } 0
+        assert_equal OK [r script flush sync]
+        assert_equal PONG [r ping]
+        r eval {
+            collectgarbage('stop')
+            for i = 1, 200 do
+                local u = newproxy(true)
+                getmetatable(u).__gc = function() end
+            end
+            return 'ok'
+        } 0
+        assert_equal OK [r script flush async]
+        assert_equal PONG [r ping]
+    }
+
     test {EVAL does not leak in the Lua stack} {
         r set x 0
         # Use a non blocking client to speedup the loop.
