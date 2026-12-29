@@ -15,6 +15,9 @@ aborted:
             batch, and a real replica must end up with the same data.
   resize-*  CONFIG SET repl-backlog-size after a write in the same batch: the
             index restarts from 0 and must not meet the old start of the batch.
+  offset-*  CONFIG SET repl-backlog-size with an attached replica keeps only the
+            unsent bytes. A PSYNC right after it, before any write, must get the
+            kept bytes and must be refused for the dropped ones.
 
 Usage: repro_backlog_batch_index.py --server path/to/keydb-server [--only CASE]
 Exit code 0 = pass, 1 = regression.
@@ -176,12 +179,61 @@ def case_resize(server, workdir, active):
         node.stop(signal.SIGKILL)
 
 
+def case_offset(server, workdir, active):
+    node = Node(server, workdir, "master")
+    node_conf(node, active, 65536)
+    node.start()
+    try:
+        r = Replica(node)
+        node.call("set", "online", "ONLINENOW")
+        expect(r.read_until(b"ONLINENOW"), "no replication stream")
+        for i in range(20):
+            node.call("set", "k:%d" % i, "x" * 100)
+        node.call("set", "last", "LASTWRITE")
+        expect(r.read_until(b"LASTWRITE"), "no replication stream")
+        first = int(node.info()["repl_backlog_first_byte_offset"])
+        node.call("config", "set", "repl-backlog-size", 131072)
+        end = offset(node)
+        kept = int(node.info()["repl_backlog_histlen"])
+        expect(kept < end - first, "nothing was dropped, the case proves nothing")
+        wrong = []
+        late = Replica(node, r.replid, end + 1)
+        if not late.partial:
+            wrong.append("PSYNC for the next byte got %r" % late.reply)
+        late.close()
+        r.close()
+        # A clean start: the full copy above has changed the state.
+        wait_for("the replicas to leave", lambda: node.info()["connected_slaves"] == "0")
+        r = Replica(node)
+        node.call("set", "again", "ONLINEAGAIN")
+        expect(r.read_until(b"ONLINEAGAIN"), "no replication stream")
+        node.call("set", "last", "SECONDLAST")
+        expect(r.read_until(b"SECONDLAST"), "no replication stream")
+        first = int(node.info()["repl_backlog_first_byte_offset"])
+        node.call("config", "set", "repl-backlog-size", 65536)
+        begins = offset(node) - int(node.info()["repl_backlog_histlen"]) + 1
+        expect(first < begins, "nothing was dropped, the case proves nothing")
+        try:
+            old = Replica(node, r.replid, first)
+            if old.partial:
+                wrong.append("PSYNC accepted for offset %d, the backlog begins at %d" % (first, begins))
+            old.close()
+        except (OSError, RuntimeError) as e:
+            wrong.append("PSYNC for a dropped offset: %s" % e)
+        r.close()
+        alive(node, "PSYNC for a dropped offset")
+        expect(not wrong, "; ".join(wrong))
+    finally:
+        node.stop(signal.SIGKILL)
+
+
 CASES = {}
 for mode, is_active in (("master", False), ("active", True)):
     for label, bytes_ in (("16k", 16384), ("1m", 1 << 20)):
         CASES["batch-%s-%s" % (mode, label)] = \
             lambda s, w, a=is_active, b=bytes_: case_batch(s, w, a, b)
     CASES["resize-" + mode] = lambda s, w, a=is_active: case_resize(s, w, a)
+    CASES["offset-" + mode] = lambda s, w, a=is_active: case_offset(s, w, a)
 
 
 def main():

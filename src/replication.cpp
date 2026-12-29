@@ -320,6 +320,7 @@ void resizeReplicationBacklog(long long newsize) {
                 g_pserver->repl_batch_idxStart = g_pserver->repl_batch_offStart - earliest_off;
             }
             g_pserver->repl_backlog_start = earliest_off;
+            g_pserver->repl_backlog_off = earliest_off + 1;
         } else {
             if (g_pserver->repl_backlog != g_pserver->repl_backlog_disk)
                 zfree(g_pserver->repl_backlog);
