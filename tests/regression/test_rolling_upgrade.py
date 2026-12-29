@@ -99,6 +99,7 @@ class Ring:
                 self.state = "%s: at %d, its replicas have read %s" % (n.name, end, read)
                 return None
             out[n.name] = (int(i["sync_full"]), int(i["sync_partial_ok"]))
+        self.state = "in sync, but not for long enough"
         return out
 
     def refusals(self):
