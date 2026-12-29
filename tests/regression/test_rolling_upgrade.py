@@ -36,7 +36,8 @@ Usage: test_rolling_upgrade.py --new-server BIN \\
            --node ct106=BIN635 --node ct178=BIN635 --node ct133=BIN634 \\
            [--order ct106,ct178,ct133] [--keys 20000] [--shared]
            [--drop none|all|pair] [--drop-seconds 0.3] [--idle SECONDS] [--force-full]
-           [--conf 'SETTING VALUE']... [--report-only]
+           [--far-delay 40] [--near-delay 0] [--write-pause 1]
+           [--conf 'SETTING VALUE']... [--pause] [--restarts N] [--max-full N] [--report-only]
 Exit code 0 = pass, 1 = regression.
 """
 
@@ -89,10 +90,10 @@ def strings(node):
 
 
 class Ring:
-    def __init__(self, nodes):
+    def __init__(self, nodes, far=0.04, near=0.0):
         """Every link goes through a proxy; those to the first node are slow."""
         self.nodes, self.seen = nodes, {}
-        self.links = {(n.name, m.name): SlowLink(m.port, 0.04 if m is nodes[0] else 0)
+        self.links = {(n.name, m.name): SlowLink(m.port, far if nodes[0] in (n, m) else near)
                       for n in nodes for m in nodes if n is not m}
 
     def masters_of(self, node):
@@ -167,9 +168,13 @@ def show(d):
     return ", ".join("%s %d full / %d partial" % (n, f, p) for n, (f, p) in d.items())
 
 
-def step(ring, node, label, peers, seconds, force_full=False):
+def step(ring, node, label, peers, seconds, force_full=False, pause=False):
     before = ring.counters()
     t = time.time()
+    if pause:
+        # Not WRITE: a write that a peer sends during that pause aborts the server.
+        node.call("client", "pause", 20000, "all")
+        time.sleep(0.5)
     node.stop()
     node.start()
     after = ring.settle("restart of " + node.name)
@@ -199,7 +204,13 @@ def main():
     ap.add_argument("--shared", action="store_true", help="also write keys shared by all nodes")
     ap.add_argument("--force-full", action="store_true", help="a full copy after every link drop")
     ap.add_argument("--idle", type=float, help="no upgrade, only the load for this many seconds")
+    ap.add_argument("--far-delay", type=float, default=40, help="one-way ms to and from the first node")
+    ap.add_argument("--near-delay", type=float, default=0, help="one-way ms between the other two")
+    ap.add_argument("--write-pause", type=float, default=1, help="ms between the rounds of a writer")
     ap.add_argument("--conf", action="append", default=[], help="an extra config line for every node")
+    ap.add_argument("--pause", action="store_true", help="CLIENT PAUSE ALL half a second before every stop")
+    ap.add_argument("--restarts", type=int, default=1, help="restarts of a node while old versions remain")
+    ap.add_argument("--max-full", type=int, help="fail if the upgrade itself needs more full copies")
     ap.add_argument("--report-only", action="store_true", help="exit 0 even if the data differs")
     args = ap.parse_args()
 
@@ -211,7 +222,8 @@ def main():
     workdir = tempfile.mkdtemp(prefix="keydb-upgrade-")
     nodes = [Node(os.path.abspath(s), workdir, n) for n, s in specs]
     by_name = {n.name: n for n in nodes}
-    ring, writers = Ring(nodes), Writers(nodes, args.shared)
+    ring = Ring(nodes, args.far_delay / 1000, args.near_delay / 1000)
+    writers = Writers(nodes, args.shared, args.write_pause / 1000)
     try:
         for n in nodes:
             n.write_conf(ring.masters_of(n), LIMITS + tuple(args.conf))
@@ -225,26 +237,30 @@ def main():
             wait_for("the data set on " + n.name, lambda: n.call("dbsize") == args.keys, 60)
         writers.start()
         ring.settle("the ring under load")
-        ring.seen = {n.name: os.path.getsize(n.log) for n in nodes}
+        begin = {n.name: os.path.getsize(n.log) for n in nodes}
+        ring.seen = dict(begin)
 
         def peers(name):
             others = order[order.index(name) + 1:] + order[:order.index(name)]
             return {"none": [], "all": others, "pair": others[:1]}[args.drop]
 
-        extra = 0
+        extra = full = 0
         if args.idle:
             time.sleep(args.idle)
         else:
             for i, name in enumerate(order, 1):
                 by_name[name].server = os.path.abspath(args.new_server)
-                step(ring, by_name[name], "step %d, %s -> new" % (i, name), peers(name), args.drop_seconds,
-                     args.force_full)
-            extra = sum(step(ring, by_name[name], "all new, %s again" % name, peers(name), args.drop_seconds)
+                for n in range(args.restarts):
+                    full += step(ring, by_name[name], "step %d, %s -> new%s" % (i, name, ", again" if n else ""),
+                                 peers(name), args.drop_seconds, args.force_full, args.pause)
+            extra = sum(step(ring, by_name[name], "all new, %s again" % name, peers(name), args.drop_seconds,
+                             pause=args.pause)
                         for name in order if not args.force_full)
 
         writers.stop()
         for n in nodes:
             with open(n.log, errors="replace") as f:
+                f.seek(begin[n.name])  # the first full copies of the ring do not count
                 rejected = f.read().count("Command didn't execute")
             print("%s: %d replicated writes rejected while loading" % (n.name, rejected))
         failures = check_streams(nodes, writers.acked, 20)
@@ -267,6 +283,8 @@ def main():
             expect("ASSERTION FAILED" not in text, n.name + ": ASSERTION FAILED")
             expect("output buffer" not in text, n.name + ": a replica was dropped by the buffer limit")
         expect(extra == 0, "%d full copies although every node runs the new version" % extra)
+        expect(args.max_full is None or full <= args.max_full,
+               "%d full copies during the upgrade, %s allowed" % (full, args.max_full))
         expect(args.report_only or not failures, "; ".join(failures))
         print("RESULT: " + ("DATA DIFFERS (report only)" if failures else "PASS"))
         return 0
