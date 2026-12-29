@@ -3337,12 +3337,12 @@ int slaveTryPartialResynchronization(redisMaster *mi, connection *conn, int read
                 /* Master ID changed. */
                 serverLog(LL_WARNING,"Master replication ID changed to %s",sznew);
 
-                /* Set the old ID as our ID2, up to the current offset+1. */
-                memcpy(g_pserver->replid2,mi->cached_master->replid,
-                    sizeof(g_pserver->replid2));
-                g_pserver->second_replid_offset = g_pserver->master_repl_offset+1;
-
                 if (!g_pserver->fActiveReplica) {
+                    /* Set the old ID as our ID2, up to the current offset+1. */
+                    memcpy(g_pserver->replid2,mi->cached_master->replid,
+                        sizeof(g_pserver->replid2));
+                    g_pserver->second_replid_offset = g_pserver->master_repl_offset+1;
+
                     /* Update the cached master ID and our own primary ID to the
                      * new one. */
                     memcpy(g_pserver->replid,sznew,sizeof(g_pserver->replid));
@@ -3350,6 +3350,13 @@ int slaveTryPartialResynchronization(redisMaster *mi, connection *conn, int read
 
                     /* Disconnect all the replicas: they need to be notified. */
                     disconnectSlaves();
+                } else {
+                    /* An active replica has its own ID and offset, unrelated to
+                     * those of the master: leave them alone, but remember the
+                     * new ID of the master for the next PSYNC. master_replid is
+                     * what goes to the RDB: it is needed after our own restart. */
+                    memcpy(mi->cached_master->replid,sznew,sizeof(mi->cached_master->replid));
+                    memcpy(mi->master_replid,sznew,sizeof(mi->master_replid));
                 }
             }
         }
