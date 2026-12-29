@@ -38,7 +38,9 @@ import time
 from repro_restart_backlog_psync import (
     Conn, Node, SlowLink, Writers, check_streams, expect, wait_for)
 
-MAX_LAG = 1 << 20
+# INFO learns the offset of a replica once a second, and this load writes over
+# 1 MB/s. Far above that, and still far below the 128 MB of the backlog.
+MAX_LAG = 16 << 20
 LIMITS = ("repl-backlog-size 128mb", "client-output-buffer-limit replica 2gb 2gb 600")
 
 
@@ -84,15 +86,17 @@ class Ring:
         the backlog holds. A node restarted before it has read that stream needs
         one more full copy, so the lag counts, not only the links.
         """
-        out = {}
+        out, self.state = {}, "a node does not answer"
         for n in self.nodes:
             if n.links() != (2, 2):
+                self.state = "%s: masters up, replicas online: %s" % (n.name, n.links())
                 return None
             i = n.info()
             end = int(i["master_repl_offset"])
             read = [int(v.split("offset=")[1].split(",")[0])
                     for k, v in i.items() if k.startswith("slave") and "offset=" in v]
             if len(read) != 2 or end - min(read) > MAX_LAG:
+                self.state = "%s: at %d, its replicas have read %s" % (n.name, end, read)
                 return None
             out[n.name] = (int(i["sync_full"]), int(i["sync_partial_ok"]))
         return out
@@ -121,7 +125,7 @@ class Ring:
             elif time.time() - since >= quiet:
                 return now
             time.sleep(0.2)
-        raise AssertionError("%s: the ring did not settle in %d s" % (what, timeout))
+        raise AssertionError("%s: the ring did not settle in %d s; %s" % (what, timeout, self.state))
 
 
 def delta(before, after, restarted=None):
