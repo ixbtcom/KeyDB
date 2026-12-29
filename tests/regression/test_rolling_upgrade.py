@@ -37,7 +37,7 @@ Usage: test_rolling_upgrade.py --new-server BIN \\
            [--order ct106,ct178,ct133] [--keys 20000] [--shared]
            [--drop none|all|pair] [--drop-seconds 0.3] [--idle SECONDS] [--force-full]
            [--far-delay 40] [--near-delay 0] [--write-pause 1]
-           [--conf 'SETTING VALUE']... [--restarts N] [--max-full N] [--report-only]
+           [--conf 'SETTING VALUE']... [--pause] [--restarts N] [--max-full N] [--report-only]
 Exit code 0 = pass, 1 = regression.
 """
 
@@ -168,9 +168,13 @@ def show(d):
     return ", ".join("%s %d full / %d partial" % (n, f, p) for n, (f, p) in d.items())
 
 
-def step(ring, node, label, peers, seconds, force_full=False):
+def step(ring, node, label, peers, seconds, force_full=False, pause=False):
     before = ring.counters()
     t = time.time()
+    if pause:
+        # Not WRITE: a write that a peer sends during that pause aborts the server.
+        node.call("client", "pause", 20000, "all")
+        time.sleep(0.5)
     node.stop()
     node.start()
     after = ring.settle("restart of " + node.name)
@@ -204,6 +208,7 @@ def main():
     ap.add_argument("--near-delay", type=float, default=0, help="one-way ms between the other two")
     ap.add_argument("--write-pause", type=float, default=1, help="ms between the rounds of a writer")
     ap.add_argument("--conf", action="append", default=[], help="an extra config line for every node")
+    ap.add_argument("--pause", action="store_true", help="CLIENT PAUSE ALL half a second before every stop")
     ap.add_argument("--restarts", type=int, default=1, help="restarts of a node while old versions remain")
     ap.add_argument("--max-full", type=int, help="fail if the upgrade itself needs more full copies")
     ap.add_argument("--report-only", action="store_true", help="exit 0 even if the data differs")
@@ -247,8 +252,9 @@ def main():
                 by_name[name].server = os.path.abspath(args.new_server)
                 for n in range(args.restarts):
                     full += step(ring, by_name[name], "step %d, %s -> new%s" % (i, name, ", again" if n else ""),
-                                 peers(name), args.drop_seconds, args.force_full)
-            extra = sum(step(ring, by_name[name], "all new, %s again" % name, peers(name), args.drop_seconds)
+                                 peers(name), args.drop_seconds, args.force_full, args.pause)
+            extra = sum(step(ring, by_name[name], "all new, %s again" % name, peers(name), args.drop_seconds,
+                             pause=args.pause)
                         for name in order if not args.force_full)
 
         writers.stop()
