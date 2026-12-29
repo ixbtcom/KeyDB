@@ -107,14 +107,14 @@ class Node:
         self.proc = None
         self.write_conf(masters)
 
-    def write_conf(self, masters):
+    def write_conf(self, masters, extra=()):
         lines = [
             "port %d" % self.port, "bind 127.0.0.1", "dir %s" % self.dir,
             "logfile %s" % self.log, "daemonize no", "server-threads 2",
             "active-replica yes", "multi-master yes", "save 3600 1",
             "appendonly no", "repl-diskless-sync yes", "repl-diskless-sync-delay 0",
             "repl-backlog-size 16mb", "repl-ping-replica-period 3600",
-        ] + ["replicaof 127.0.0.1 %d" % p for p in masters]
+        ] + ["replicaof 127.0.0.1 %d" % p for p in masters] + list(extra)
         with open(self.conf, "w") as f:
             f.write("\n".join(lines) + "\n")
 
@@ -454,6 +454,67 @@ def stream_ids(node, key):
     return [e[0] for e in node.call("xrange", key, "-", "+")]
 
 
+class Writers:
+    """One writer per node; acked[name] are the stream IDs the node confirmed."""
+
+    def __init__(self, nodes):
+        self.stopped = threading.Event()
+        self.acked = {n.name: [] for n in nodes}
+        self.threads = [threading.Thread(target=self.run, args=(n,), daemon=True) for n in nodes]
+
+    def start(self):
+        for t in self.threads:
+            t.start()
+
+    def stop(self):
+        self.stopped.set()
+        for t in self.threads:
+            if t.ident:
+                t.join()
+
+    def run(self, node):
+        # Every node has a stream of its own: concurrent XADD to one stream from
+        # several masters conflicts by design and would hide a lost entry.
+        conn, i = None, 0
+        while not self.stopped.is_set():
+            try:
+                conn = conn or Conn(node.port, timeout=5)
+                self.acked[node.name].append(conn.cmd("xadd", "s:" + node.name, "*", "n", i))
+                conn.cmd("set", "k:%s:%d" % (node.name, i % 500), "v%d" % i * 20, "ex", 3600)
+                i += 1
+                time.sleep(0.001)
+            except (OSError, RuntimeError):
+                conn = None
+                time.sleep(0.02)
+
+
+def check_streams(nodes, acked, timeout=20.0):
+    """Compare the stream IDs of all nodes; returns the list of differences."""
+    failures = []
+    for n in nodes:
+        key = "s:" + n.name
+        try:
+            wait_for("stream %s" % key,
+                     lambda: len({tuple(stream_ids(p, key)) for p in nodes}) == 1, timeout)
+        except AssertionError:
+            ids = {p.name: stream_ids(p, key) for p in nodes}
+            union = sorted(set().union(*ids.values()), key=lambda i: [int(x) for x in i.split(b"-")])
+            for name, have in ids.items():
+                have = set(have)
+                gone = [i for i in union if i not in have]
+                print("  %s on %s: %d of %d entries, missing %d: %s .. %s"
+                      % (key, name, len(have), len(union), len(gone), gone[:1], gone[-1:]))
+            failures.append("stream %s differs" % key)
+            continue
+        ids = stream_ids(nodes[0], key)
+        lost = set(acked[n.name]) - set(ids)
+        print("  %s: %d entries on every node, %d acknowledged, %d lost"
+              % (key, len(ids), len(acked[n.name]), len(lost)))
+        if lost:
+            failures.append("%s: acknowledged entries are missing: %d" % (key, len(lost)))
+    return failures
+
+
 def ring(servers, workdir, rounds, expect_full):
     nodes = [Node(s, workdir, "ring%d" % i) for i, s in enumerate(servers)]
     far = SlowLink(nodes[0].port)
@@ -462,28 +523,10 @@ def ring(servers, workdir, rounds, expect_full):
     for n in nodes:
         n.start()
     converged = lambda: all(n.links() == (2, 2) for n in nodes)
-    stop, acked, errors = threading.Event(), {n.name: [] for n in nodes}, []
-
-    def writer(node):
-        # Every node has a stream of its own: concurrent XADD to one stream from
-        # several masters conflicts by design and would hide a lost entry.
-        conn, i = None, 0
-        while not stop.is_set():
-            try:
-                conn = conn or Conn(node.port, timeout=5)
-                acked[node.name].append(conn.cmd("xadd", "s:" + node.name, "*", "n", i))
-                conn.cmd("set", "k:%s:%d" % (node.name, i % 500), "v" * 100, "ex", 3600)
-                i += 1
-                time.sleep(0.001)
-            except (OSError, RuntimeError):
-                conn = None
-                time.sleep(0.02)
-
-    threads = [threading.Thread(target=writer, args=(n,), daemon=True) for n in nodes]
+    writers = Writers(nodes)
     try:
         wait_for("the ring", converged)
-        for t in threads:
-            t.start()
+        writers.start()
         time.sleep(1)
         failures = []
         for rnd in range(rounds):
@@ -502,18 +545,9 @@ def ring(servers, workdir, rounds, expect_full):
                 print("  round %d restart %s: full resyncs served %s" % (rnd + 1, n.name, full))
                 if any(full.values()):
                     failures.append((rnd + 1, n.name, full))
-        stop.set()
-        for t in threads:
-            t.join()
-        for n in nodes:
-            key = "s:" + n.name
-            wait_for("stream %s" % key,
-                     lambda: len({tuple(stream_ids(p, key)) for p in nodes}) == 1, 20)
-            ids = stream_ids(nodes[0], key)
-            lost = set(acked[n.name]) - set(ids)
-            print("  %s: %d entries on every node, %d acknowledged, %d lost"
-                  % (key, len(ids), len(acked[n.name]), len(lost)))
-            expect(not lost, "%s: acknowledged entries are missing: %d" % (key, len(lost)))
+        writers.stop()
+        differs = check_streams(nodes, writers.acked)
+        expect(not differs, "; ".join(differs))
         for n in nodes:
             text = open(n.log, errors="replace").read()
             expect("ASSERTION FAILED" not in text, n.name + ": ASSERTION FAILED")
@@ -523,7 +557,7 @@ def ring(servers, workdir, rounds, expect_full):
             print("--- %s\n%s" % (n.name, n.tail(12)))
         raise
     finally:
-        stop.set()
+        writers.stop()
         for n in nodes:
             n.stop(signal.SIGKILL)
 

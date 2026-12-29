@@ -16,6 +16,7 @@ All notable changes to the `ixbtcom/KeyDB` fork (maintained continuation of KeyD
 
 ### Upgrade note
 - A `6.3.5` or older replica does not remember the new ID. After the first restart of an upgraded node it resumes with a partial resync, but its next reconnect takes one full copy. Raise `client-output-buffer-limit replica` before the upgrade.
+- Full copies under write load can lose replicated writes (`PATCHES.md`, backlog item 7). `tests/regression/test_rolling_upgrade.py` shows what each upgrade step costs.
 
 ## [6.3.5] - 2026-12-27
 
