@@ -20,6 +20,11 @@ own partial resync first.
                 of the replica: partial would silently skip data, refuse
   behind        the replica is behind the RDB, history is gone: refuse
   foreign-id    unknown replication ID: refuse
+  full-copy     the node has loaded a full copy from its own master before the
+                replica returns: the old ID must still work, and the loaded
+                keys must come in the stream
+  full-copy-alone  the same with no replica attached during the load: the loaded
+                keys are not in the backlog, a partial must not hide them
 
 Part 2 (--ring) restarts every node of a three-node multi-master ring in turn
 under write load and drops the replication links after each restart: sync_full
@@ -389,6 +394,54 @@ def case_foreign_id(server, workdir):
         node.stop()
 
 
+def after_full_copy(server, workdir, name, with_replica):
+    """The restarted node takes a full copy, then a replica returns with the old ID."""
+    port = free_port()
+    node = Node(server, workdir, name, masters=[port])
+    master = Node(server, workdir, name + "-master")
+    master.port = port
+    master.write_conf([])
+    other = None
+    try:
+        node.start()
+        r = Replica(node)
+        node.call("set", "seed", "SEEDLAST")
+        expect(r.read_until(b"SEEDLAST"), "no replication stream")
+        node.stop()
+        r.read_until(b"\0nothing", timeout=0.3)
+        r.close()
+        replid, offset = rdb_history(node.rdb)
+        node.start()
+        if with_replica:
+            other = Replica(node, replid, offset + 1)
+            expect(other.partial, "PSYNC got %r" % other.reply)
+        master.start()
+        master.call("set", "from-master", "LOADEDKEY")
+        wait_for("the full copy", lambda: node.call("get", "from-master") == b"LOADEDKEY"
+                 and node.links()[0] == 1)
+        if not with_replica:
+            expect("Loading DB in memory" in node.tail(200), "the key did not come in a full copy")
+        r = Replica(node, replid, offset + 1)
+        if with_replica:
+            expect(r.partial, "PSYNC with the old ID got %r\n%s" % (r.reply, node.tail(4)))
+        if r.partial:
+            expect(r.read_until(b"LOADEDKEY", 3), "partial resync hides a key loaded from the master")
+        r.close()
+    finally:
+        if other:
+            other.close()
+        node.stop(signal.SIGKILL)
+        master.stop(signal.SIGKILL)
+
+
+def case_full_copy(server, workdir):
+    after_full_copy(server, workdir, "fullcopy", True)
+
+
+def case_full_copy_alone(server, workdir):
+    after_full_copy(server, workdir, "alone", False)
+
+
 CASES = {
     "next-byte": case_next_byte,
     "early-write": case_early_write,
@@ -397,6 +450,8 @@ CASES = {
     "stale-passed": case_stale_passed,
     "behind": case_behind,
     "foreign-id": case_foreign_id,
+    "full-copy": case_full_copy,
+    "full-copy-alone": case_full_copy_alone,
 }
 
 

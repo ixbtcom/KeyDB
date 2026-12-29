@@ -3065,8 +3065,11 @@ void readSyncBulkPayload(connection *conn) {
         if (g_pserver->repl_batch_offStart >= 0)
             g_pserver->repl_batch_offStart = g_pserver->master_repl_offset;
         saveMasterStatusToStorage(false);
+        clearReplicationId2();
     }
-    clearReplicationId2();
+    /* An active replica keeps its own history: the loaded keys went to the
+     * backlog like any other write, so a replica that has not returned yet may
+     * still continue with our previous ID. See replicationNotifyLoadedKey(). */
 
     /* Let's create the replication backlog if needed. Slaves need to
      * accumulate the backlog regardless of the fact they have sub-slaves
@@ -5585,8 +5588,15 @@ static void propagateMasterStaleKeys()
 }
 
 void replicationNotifyLoadedKey(redisDb *db, robj_roptr key, robj_roptr val, long long expire) {
-    if (!g_pserver->fActiveReplica || listLength(g_pserver->slaves) == 0)
+    if (!g_pserver->fActiveReplica)
         return;
+    if (listLength(g_pserver->slaves) == 0) {
+        /* The key does not get into the backlog. A replica continuing with our
+         * previous ID would never hear about it, so that ID ends here. */
+        if (g_pserver->second_replid_offset != -1)
+            clearReplicationId2();
+        return;
+    }
 
     // Send a digest over to the replicas
     rio r;
