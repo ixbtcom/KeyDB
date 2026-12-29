@@ -4,6 +4,15 @@ All notable changes to the `ixbtcom/KeyDB` fork (maintained continuation of KeyD
 
 > **Disclaimer:** `ixbtcom/KeyDB` 6.3.5 is an independent community-maintained fork based on `Snapchat/KeyDB` `v6.3.4` (`main` `603ebb27f`). It is **not** an official Snap Inc. / Snapchat release.
 
+## [Unreleased]
+
+### Fixed
+- **Full resync loop after a restart (active-replica):** The replication backlog is created right after the RDB is loaded. A replica that returned before the node's own PSYNC used to get "lack of backlog" and a full resync although it asked for exactly the next byte. The loaded replid is kept as the secondary ID up to the loaded offset, so a replica that is ahead of a stale RDB is still refused.
+- **Master replication ID after `+CONTINUE <id>` (active-replica):** The new ID is remembered for later PSYNCs and saved in the RDB; the node's own secondary ID is no longer overwritten with it.
+
+### Upgrade note
+- A `6.3.5` or older replica does not remember the new ID. After the first restart of an upgraded node it resumes with a partial resync, but its next reconnect takes one full copy. Raise `client-output-buffer-limit replica` before the upgrade.
+
 ## [6.3.5] - 2026-12-27
 
 ### Upgrade Urgency
