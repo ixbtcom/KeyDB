@@ -2,7 +2,24 @@
 
 All notable changes to the `ixbtcom/KeyDB` fork (maintained continuation of KeyDB 6.3.x) are documented in this file.
 
-> **Disclaimer:** `ixbtcom/KeyDB` 6.3.5 is an independent community-maintained fork based on `Snapchat/KeyDB` `v6.3.4` (`main` `603ebb27f`). It is **not** an official Snap Inc. / Snapchat release.
+> **Disclaimer:** `ixbtcom/KeyDB` is an independent community-maintained fork based on `Snapchat/KeyDB` `v6.3.4` (`main` `603ebb27f`). It is **not** an official Snap Inc. / Snapchat release.
+
+## [6.3.6] - 2026-12-29
+
+### Fixed
+- **Full resync loop after a restart (active-replica):** The replication backlog is created right after the RDB is loaded. A replica that returned before the node's own PSYNC used to get "lack of backlog" and a full resync although it asked for exactly the next byte. The loaded replid is kept as the secondary ID up to the loaded offset, so a replica that is ahead of a stale RDB is still refused.
+- **Master replication ID after `+CONTINUE <id>` (active-replica):** The new ID is remembered for later PSYNCs and saved in the RDB; the node's own secondary ID is no longer overwritten with it.
+- **Server abort on a full backlog without replicas:** `ASSERTION FAILED 'repl_batch_idxStart != repl_backlog_idx'` when one replication batch was exactly a multiple of the backlog size, or when `CONFIG SET repl-backlog-size` ran in the same batch as a write. The start index of the batch now moves together with its offset.
+- **First backlog offset after a resize:** a PSYNC right after `CONFIG SET repl-backlog-size` or an automatic trim could be accepted for dropped bytes and refused for the next byte.
+- **Full copies one after another (active-replica):** a node that took a full copy no longer forgets its previous ID, so replicas that return later can continue with a partial resync.
+- **Fewer full copies during a rolling upgrade (active-replica):** an active replica of version `6.3.x` up to `6.3.5` that asks for exactly the next byte after a restart gets the new replication ID in `+FULLRESYNC` with an empty RDB, followed by the stream. It used to ignore the ID in `+CONTINUE` and to need a full copy after its next reconnect.
+
+### Compatibility & Packaging
+- Server version bumped to `6.3.6` (`KEYDB_VERSION_NUM 0x00060306`). The RDB format is unchanged. The replication handshake has two additions, both ignored by older nodes: `REPLCONF capa remembers-new-id`, and `CONFIG GET repl-diskless-load`, which an active replica sends to its masters when it has started from an RDB.
+
+### Upgrade note
+- A `6.3.x` replica up to `6.3.5` does not remember the new ID. An upgraded node gives it the ID with an empty full copy (`Full resync from master` in the log of the replica, no `sync_full` on the node). This works only if the replica had received everything up to the final RDB of the restarted node. A replica that was behind by a single byte needs a real full copy; the old version does not wait for it at `SHUTDOWN`. So check the replication lag and run `CLIENT PAUSE <ms> ALL` half a second before you stop a node (`ALL`, a `WRITE` pause aborts an active replica; `<ms>` longer than the final save). It also needs a mesh (the replica is a master of the node too), the right to run `CONFIG GET` on it, and `repl-diskless-load` other than `swapdb` there. The restarted node must finish its own handshake with that replica within 10 s after it has loaded its RDB, until then the replica gets `-LOADING` and retries. Otherwise the replica resumes as before and its next reconnect takes a full copy. Check `sync_full` after every node. Raise `client-output-buffer-limit replica` before the upgrade.
+- A full copy under write load loses replicated writes on the node that loads it, and no setting avoids that (`PATCHES.md`, backlog item 7). `tests/regression/test_rolling_upgrade.py` shows what each upgrade step costs.
 
 ## [6.3.5] - 2026-12-27
 

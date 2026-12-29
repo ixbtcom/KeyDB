@@ -2,7 +2,7 @@
 """Mixed-version compatibility test for a 3-node active-replica multi-master ring.
 
 Verifies rolling-upgrade and rollback compatibility between an older KeyDB
-binary (e.g. 6.3.4) and a newer KeyDB binary (e.g. 6.3.5):
+binary (e.g. 6.3.4) and a newer KeyDB binary (e.g. 6.3.6):
   1. 3-node full-mesh active-replica multi-master ring (node A = old,
      nodes B & C = new, server-threads 2):
      - Full sync old -> new (keys with TTL, plain keys, hashes, lists, zsets,
@@ -24,7 +24,10 @@ binary (e.g. 6.3.4) and a newer KeyDB binary (e.g. 6.3.5):
 Usage:
   tests/regression/test_compat_multimaster.py \
       --old-server /path/to/keydb-6.3.4 \
-      --new-server /path/to/keydb-6.3.5
+      --new-server /path/to/keydb-6.3.6 [--mid-server /path/to/keydb-6.3.5]
+
+With --mid-server node C runs that binary: three versions in one ring, as in
+the middle of a rolling upgrade.
 """
 
 import argparse
@@ -296,11 +299,11 @@ def check_keyspace_consistent(node, db="db0", db_num=0):
     return keys, expires
 
 
-def run_mixed_ring_and_rdb_compat(old_server, new_server, workdir, base_port):
+def run_mixed_ring_and_rdb_compat(old_server, new_server, mid_server, workdir, base_port):
     # --- Part 1: 3-node active-replica multi-master ring (A=old, B=new, C=new) ---
     a = Node(old_server, workdir, base_port + 0, "ring_old_a")
     b = Node(new_server, workdir, base_port + 1, "ring_new_b")
-    c = Node(new_server, workdir, base_port + 2, "ring_new_c")
+    c = Node(mid_server or new_server, workdir, base_port + 2, "ring_mid_c" if mid_server else "ring_new_c")
     nodes = [a, b, c]
     for n in nodes:
         n.start()
@@ -392,7 +395,7 @@ def run_mixed_ring_and_rdb_compat(old_server, new_server, workdir, base_port):
 
         rdb_new_saved = os.path.join(workdir, "from_new.rdb")
         shutil.copy2(os.path.join(b.dir, "dump.rdb"), rdb_new_saved)
-        print("PASS: full sync new->old (6.3.5 -> 6.3.4) and BGSAVE verified")
+        print("PASS: full sync new->old and BGSAVE verified")
 
         # --- Part 3: Streams + XREADGROUP BLOCK under load with client disconnects ---
         for n in nodes:
@@ -513,14 +516,15 @@ def run_mixed_ring_and_rdb_compat(old_server, new_server, workdir, base_port):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--old-server", required=True, help="path to older keydb-server (e.g. 6.3.4)")
-    ap.add_argument("--new-server", required=True, help="path to newer keydb-server (e.g. 6.3.5)")
+    ap.add_argument("--new-server", required=True, help="path to newer keydb-server (e.g. 6.3.6)")
+    ap.add_argument("--mid-server", help="a third version for node C")
     ap.add_argument("--base-port", type=int, default=27501)
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
 
     workdir = tempfile.mkdtemp(prefix="keydb-compat-3node-")
     try:
-        run_mixed_ring_and_rdb_compat(args.old_server, args.new_server, workdir, args.base_port)
+        run_mixed_ring_and_rdb_compat(args.old_server, args.new_server, args.mid_server, workdir, args.base_port)
     finally:
         if args.keep:
             print("kept %s" % workdir)

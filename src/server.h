@@ -1657,6 +1657,7 @@ struct client {
     int slave_listening_port; /* As configured with: REPLCONF listening-port */
     char *slave_addr;       /* Optionally given by REPLCONF ip-address */
     int slave_capa;         /* Slave capabilities: SLAVE_CAPA_* bitwise OR. */
+    bool fRemembersNewId;   /* This replica keeps the ID it gets with +CONTINUE, up to 6.3.5 they do not. */
     multiState mstate;      /* MULTI/EXEC state */
     int btype;              /* Type of blocking op if CLIENT_BLOCKED. */
     blockingState bpop;     /* blocking state */
@@ -1882,6 +1883,10 @@ struct redisMaster {
     long long master_initial_offset;           /* Master PSYNC offset. */
 
     bool isActive = false;
+    bool fAskedLoadMode = false; /* The handshake has a CONFIG GET whose reply we must read. */
+    /* What this master, as a replica, does with its data before it loads a full copy.
+     * Unknown until our handshake with the process it is now. */
+    enum class CopyMode { Unknown, Merges, Flushes } copyMode = CopyMode::Unknown;
     bool isKeydbFastsync = false;
     int repl_state;          /* Replication status if the instance is a replica */
     off_t repl_transfer_size; /* Size of RDB to read from master during sync. */
@@ -2538,6 +2543,7 @@ struct redisServer {
     char replid2[CONFIG_RUN_ID_SIZE+1]; /* replid inherited from master*/
     long long master_repl_offset;   /* My current replication offset */
     long long second_replid_offset; /* Accept offsets up to this for replid2. */
+    time_t startup_load_end = 0;    /* When the RDB we started from was loaded. */
     int replicaseldb;                 /* Last SELECTed DB in replication output */
     int repl_ping_slave_period;     /* Master pings the replica every N seconds */
     char *repl_backlog;             /* Replication backlog for partial syncs */
@@ -3223,6 +3229,7 @@ void replicationStartPendingFork(void);
 void replicationHandleMasterDisconnection(struct redisMaster *mi);
 void replicationCacheMaster(struct redisMaster *mi, client *c);
 void replicationCreateCachedMasterClone(redisMaster *mi);
+void createReplicationBacklog(void);
 void resizeReplicationBacklog(long long newsize);
 struct redisMaster *replicationAddMaster(char *ip, int port);
 void replicationUnsetMaster(struct redisMaster *mi);
@@ -3240,6 +3247,7 @@ char *replicationGetSlaveName(client *c);
 long long getPsyncInitialOffset(void);
 int replicationSetupSlaveForFullResync(client *replica, long long offset);
 void changeReplicationId(void);
+void shiftReplicationId(void);
 void clearReplicationId2(void);
 void chopReplicationBacklog(void);
 void replicationCacheMasterUsingMyself(struct redisMaster *mi);
