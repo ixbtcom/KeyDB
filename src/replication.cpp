@@ -46,7 +46,6 @@
 #include <uuid/uuid.h>
 #include <chrono>
 #include <unordered_map>
-#include <set>
 #include <string>
 #include <sys/mman.h>
 
@@ -89,14 +88,6 @@ char *replicationGetSlaveName(client *c) {
     }
     return buf;
 }
-
-/* Replicas (ip:listening-port) that have already continued with our secondary ID
- * at an offset where it is valid. KeyDB up to 6.3.5 ignores the new ID in
- * "+CONTINUE <id>": such a replica follows our new history but goes on asking
- * with the old ID, also after its own restart. Everything it asks for later
- * belongs to the history we sent, so the offset limit does not apply to it. A
- * replica that is ahead of the RDB we loaded is refused first and never gets here. */
-static std::set<std::string> g_setContinuedReplicas;
 
 static bool FSameUuidNoNil(const unsigned char *a, const unsigned char *b)
 {
@@ -902,6 +893,50 @@ int replicationSetupSlaveForFullResync(client *replica, long long offset) {
     return C_OK;
 }
 
+/* masterTryPartialResynchronization(): the replica got an error and will be back. */
+static const int C_REPLICA_RETRY = 1;
+
+/* An RDB without keys and without a checksum. */
+static const char szEmptyRdb[] = "REDIS0009\xff\0\0\0\0\0\0\0";
+
+/* Up to 6.3.5 an active replica ignores the new ID in "+CONTINUE <id>": it
+ * reads our new history, but asks with the old ID the next time. That ID ends
+ * at the offset of the RDB we started from, because another replica may have
+ * read more of a history that we have lost, so it would need a full copy.
+ *
+ * It does take the ID from "+FULLRESYNC <id> <offset>". When it asks for exactly
+ * the bytes we have, we send that with an empty RDB: an active replica adds a
+ * full copy to its data, so nothing is loaded and nothing is lost.
+ *
+ * A replica that flushes its data before the load must never get this. Nothing
+ * in its handshake tells, so it must also be one of our masters: those we ask. */
+enum class OldReplica { No, NotKnownYet, Yes };
+static OldReplica needsIdByFullResync(client *c)
+{
+    static const time_t WAIT_FOR_MASTERS = 10;
+    bool fPending = false;
+    listIter li;
+    listNode *ln;
+
+    if (!g_pserver->fActiveReplica || c->fRemembersNewId || uuid_is_null(c->uuid))
+        return OldReplica::No;
+
+    listRewind(g_pserver->masters, &li);
+    while ((ln = listNext(&li)))
+    {
+        redisMaster *mi = (redisMaster*)listNodeValue(ln);
+        const client *master = mi->master ? mi->master : mi->cached_master;
+        /* The UUID is new after every start: this is the very process we asked. */
+        if (FSameUuidNoNil(mi->master_uuid, c->uuid) || (master && FSameUuidNoNil(master->uuid, c->uuid)))
+            return mi->fMergesCopies ? OldReplica::Yes : OldReplica::No;
+        if (mi->master == nullptr)
+            fPending = true;
+    }
+    /* After our start a replica can come back before our own handshake with it. */
+    return fPending && g_pserver->unixtime - cserver.stat_starttime < WAIT_FOR_MASTERS
+        ? OldReplica::NotKnownYet : OldReplica::No;
+}
+
 /* This function handles the PSYNC command from the point of view of a
  * master receiving a request for partial resynchronization.
  *
@@ -913,7 +948,7 @@ int masterTryPartialResynchronization(client *c) {
     char *master_replid = (char*)ptrFromObj(c->argv[1]);
     char buf[128];
     int buflen;
-    bool fById2 = false;
+    OldReplica old = OldReplica::No;
 
     /* Parse the replication offset asked by the replica. Go to full sync
      * on parse error: this should never happen but we try to handle
@@ -927,13 +962,9 @@ int masterTryPartialResynchronization(client *c) {
      *
      * Note that there are two potentially valid replication IDs: the ID1
      * and the ID2. The ID2 however is only valid up to a specific offset. */
-    fById2 = strcasecmp(master_replid, g_pserver->replid) &&
-        !strcasecmp(master_replid, g_pserver->replid2) &&
-        g_pserver->second_replid_offset != -1;
     if (strcasecmp(master_replid, g_pserver->replid) &&
-        (!fById2 ||
-         (psync_offset > g_pserver->second_replid_offset &&
-          !(c->slave_listening_port && g_setContinuedReplicas.count(replicationGetSlaveName(c))))))
+        (strcasecmp(master_replid, g_pserver->replid2) ||
+         psync_offset > g_pserver->second_replid_offset))
     {
         /* Replid "?" is used by slaves that want to force a full resync. */
         if (master_replid[0] != '?') {
@@ -970,8 +1001,15 @@ int masterTryPartialResynchronization(client *c) {
         goto need_full_resync;
     }
 
-    if (fById2 && g_pserver->fActiveReplica && c->slave_listening_port)
-        g_setContinuedReplicas.insert(replicationGetSlaveName(c));
+    if (strcasecmp(master_replid, g_pserver->replid))
+        old = needsIdByFullResync(c);
+    if (old == OldReplica::NotKnownYet)
+    {
+        serverLog(LL_NOTICE, "Replica %s has to retry: it may need our new replication ID in a full resync, "
+            "but our own handshake with it is not finished", replicationGetSlaveName(c));
+        addReplyError(c, "-LOADING The masters of this node are not known yet");
+        return C_REPLICA_RETRY;
+    }
 
     /* If we reached this point, we are able to perform a partial resync:
      * 1) Set client state to make it a replica.
@@ -987,7 +1025,14 @@ int masterTryPartialResynchronization(client *c) {
     /* We can't use the connection buffers since they are used to accumulate
      * new commands at this stage. But we are sure the socket send buffer is
      * empty so this write will never fail actually. */
-    if (c->slave_capa & SLAVE_CAPA_PSYNC2) {
+    if (old == OldReplica::Yes) {
+        buflen = snprintf(buf,sizeof(buf),"+FULLRESYNC %s %lld\r\n$%d\r\n",
+            g_pserver->replid, psync_offset-1, (int)sizeof(szEmptyRdb));
+        memcpy(buf+buflen, szEmptyRdb, sizeof(szEmptyRdb));
+        buflen += sizeof(szEmptyRdb);
+        serverLog(LL_NOTICE,"Replica %s gets the new replication ID with an empty full copy",
+            replicationGetSlaveName(c));
+    } else if (c->slave_capa & SLAVE_CAPA_PSYNC2) {
         buflen = snprintf(buf,sizeof(buf),"+CONTINUE %s\r\n", g_pserver->replid);
     } else {
         buflen = snprintf(buf,sizeof(buf),"+CONTINUE\r\n");
@@ -1460,7 +1505,10 @@ void syncCommand(client *c) {
      * So the replica knows the new replid and offset to try a PSYNC later
      * if the connection with the master is lost. */
     if (!strcasecmp((const char*)ptrFromObj(c->argv[0]),"psync")) {
-        if (masterTryPartialResynchronization(c) == C_OK) {
+        int result = masterTryPartialResynchronization(c);
+        if (result == C_REPLICA_RETRY) {
+            return;
+        } else if (result == C_OK) {
             g_pserver->stat_sync_partial_ok++;
             return; /* No full resync needed, return. */
         } else {
@@ -1699,6 +1747,8 @@ void replconfCommand(client *c) {
                 c->slave_capa |= SLAVE_CAPA_ACTIVE_EXPIRE;
             else if (!strcasecmp((const char*)ptrFromObj(c->argv[j+1]), "keydb-fastsync"))
                 c->slave_capa |= SLAVE_CAPA_KEYDB_FASTSYNC;
+            else if (!strcasecmp((const char*)ptrFromObj(c->argv[j+1]), "remembers-new-id"))
+                c->fRemembersNewId = true;
 
             fCapaCommand = true;
         } else if (!strcasecmp((const char*)ptrFromObj(c->argv[j]),"ack")) {
@@ -2301,7 +2351,6 @@ void clearReplicationId2(void) {
     memset(g_pserver->replid2,'0',sizeof(g_pserver->replid));
     g_pserver->replid2[CONFIG_RUN_ID_SIZE] = '\0';
     g_pserver->second_replid_offset = -1;
-    g_setContinuedReplicas.clear();
 }
 
 /* Use the current replication ID / offset as secondary replication
@@ -2311,7 +2360,6 @@ void clearReplicationId2(void) {
  * replication ID. */
 void shiftReplicationId(void) {
     memcpy(g_pserver->replid2,g_pserver->replid,sizeof(g_pserver->replid));
-    g_setContinuedReplicas.clear();
     /* We set the second replid offset to the master offset + 1, since
      * the replica will ask for the first byte it has not yet received, so
      * we need to add one to the offset: for example if, as a replica, we are
@@ -3595,6 +3643,7 @@ retry_connect:
             "capa","eof",
             "capa","psync2",
             "capa","activeExpire",
+            "capa","remembers-new-id",
         };
         if (FFastSyncEnabled() && g_pserver->repl_diskless_load != REPL_DISKLESS_LOAD_SWAPDB) {
             veccapabilities.push_back("capa");
@@ -3609,6 +3658,13 @@ retry_connect:
         uuid_unparse((unsigned char*)cserver.uuid, szUUID);
         err = sendCommand(conn,"REPLCONF","uuid",szUUID,NULL);
         if (err) goto write_error;
+
+        /* For needsIdByFullResync(): only a node with a previous ID has to know. */
+        mi->fAskedLoadMode = g_pserver->fActiveReplica && g_pserver->second_replid_offset != -1;
+        if (mi->fAskedLoadMode) {
+            err = sendCommand(conn,"CONFIG","GET","repl-diskless-load",NULL);
+            if (err) goto write_error;
+        }
 
         mi->repl_state = REPL_STATE_RECEIVE_AUTH_REPLY;
         return;
@@ -3694,6 +3750,23 @@ retry_connect:
         }
         sdsfree(err);
         err = NULL;
+        if (mi->fAskedLoadMode) {
+            /* With "swapdb" even an active replica drops its data before a load.
+             * An error, for instance from the ACL, means that we do not know. */
+            mi->fMergesCopies = false;
+            err = receiveSynchronousResponse(mi, conn);
+            for (int items = err[0] == '*' ? atoi(err+1) : 0; items > 0; --items) {
+                sdsfree(err);
+                err = receiveSynchronousResponse(mi, conn);     // the length
+                if (err[0] == '-') break;
+                sdsfree(err);
+                err = receiveSynchronousResponse(mi, conn);
+                if (!strcmp(err, "disabled") || !strcmp(err, "on-empty-db"))
+                    mi->fMergesCopies = mi->isActive;
+            }
+            sdsfree(err);
+            err = NULL;
+        }
         mi->repl_state = REPL_STATE_SEND_PSYNC;
         // fallthrough
     }

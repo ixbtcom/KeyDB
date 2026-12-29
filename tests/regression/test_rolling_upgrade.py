@@ -36,6 +36,7 @@ Usage: test_rolling_upgrade.py --new-server BIN \\
            --node ct106=BIN635 --node ct178=BIN635 --node ct133=BIN634 \\
            [--order ct106,ct178,ct133] [--keys 20000] [--shared]
            [--drop none|all|pair] [--drop-seconds 0.3] [--idle SECONDS] [--force-full]
+           [--far-delay 40] [--near-delay 0] [--write-pause 1]
            [--conf 'SETTING VALUE']... [--max-full N] [--report-only]
 Exit code 0 = pass, 1 = regression.
 """
@@ -89,10 +90,10 @@ def strings(node):
 
 
 class Ring:
-    def __init__(self, nodes):
+    def __init__(self, nodes, far=0.04, near=0.0):
         """Every link goes through a proxy; those to the first node are slow."""
         self.nodes, self.seen = nodes, {}
-        self.links = {(n.name, m.name): SlowLink(m.port, 0.04 if m is nodes[0] else 0)
+        self.links = {(n.name, m.name): SlowLink(m.port, far if nodes[0] in (n, m) else near)
                       for n in nodes for m in nodes if n is not m}
 
     def masters_of(self, node):
@@ -199,6 +200,9 @@ def main():
     ap.add_argument("--shared", action="store_true", help="also write keys shared by all nodes")
     ap.add_argument("--force-full", action="store_true", help="a full copy after every link drop")
     ap.add_argument("--idle", type=float, help="no upgrade, only the load for this many seconds")
+    ap.add_argument("--far-delay", type=float, default=40, help="one-way ms to and from the first node")
+    ap.add_argument("--near-delay", type=float, default=0, help="one-way ms between the other two")
+    ap.add_argument("--write-pause", type=float, default=1, help="ms between the rounds of a writer")
     ap.add_argument("--conf", action="append", default=[], help="an extra config line for every node")
     ap.add_argument("--max-full", type=int, help="fail if the upgrade itself needs more full copies")
     ap.add_argument("--report-only", action="store_true", help="exit 0 even if the data differs")
@@ -212,7 +216,8 @@ def main():
     workdir = tempfile.mkdtemp(prefix="keydb-upgrade-")
     nodes = [Node(os.path.abspath(s), workdir, n) for n, s in specs]
     by_name = {n.name: n for n in nodes}
-    ring, writers = Ring(nodes), Writers(nodes, args.shared)
+    ring = Ring(nodes, args.far_delay / 1000, args.near_delay / 1000)
+    writers = Writers(nodes, args.shared, args.write_pause / 1000)
     try:
         for n in nodes:
             n.write_conf(ring.masters_of(n), LIMITS + tuple(args.conf))
@@ -226,7 +231,8 @@ def main():
             wait_for("the data set on " + n.name, lambda: n.call("dbsize") == args.keys, 60)
         writers.start()
         ring.settle("the ring under load")
-        ring.seen = {n.name: os.path.getsize(n.log) for n in nodes}
+        begin = {n.name: os.path.getsize(n.log) for n in nodes}
+        ring.seen = dict(begin)
 
         def peers(name):
             others = order[order.index(name) + 1:] + order[:order.index(name)]
@@ -246,6 +252,7 @@ def main():
         writers.stop()
         for n in nodes:
             with open(n.log, errors="replace") as f:
+                f.seek(begin[n.name])  # the first full copies of the ring do not count
                 rejected = f.read().count("Command didn't execute")
             print("%s: %d replicated writes rejected while loading" % (n.name, rejected))
         failures = check_streams(nodes, writers.acked, 20)

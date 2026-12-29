@@ -20,10 +20,14 @@ own partial resync first.
                 of the replica: partial would silently skip data, refuse
   behind        the replica is behind the RDB, history is gone: refuse
   foreign-id    unknown replication ID: refuse
-  old-id-again  a replica that ignores the new ID (6.3.5 and older) comes back with
-                the old one after it has followed the new history: partial.
-                Another address with the same request, or the same replica when
-                it was refused first (ahead of a stale RDB): refuse
+  old-peer      an active replica up to 6.3.5 ignores the new ID in +CONTINUE: it
+                gets it with an empty full copy, the stream goes on without a gap
+  old-peer-first  the same when it returns before the node has met it as a master
+  old-peer-flushes  a replica that would flush its data (swapdb, not active), one
+                we cannot ask and one that remembers the ID: +CONTINUE as before
+  ahead-of-old  one replica has continued with the old ID, another had read more
+                of the history lost by a kill -9: the old ID must stay refused
+                past the RDB, for every replica and at any time
   full-copy     the node has loaded a full copy from its own master before the
                 replica returns: the old ID must still work, and the loaded
                 keys must come in the stream
@@ -51,6 +55,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 
 
 def free_port():
@@ -208,11 +213,21 @@ def rdb_history(path):
 class Replica:
     """A replica of our own: handshake, PSYNC and the raw replication stream."""
 
-    def __init__(self, node, replid="?", offset=-1, port=1):
+    def __init__(self, node, replid="?", offset=-1, port=1, uuid=None, new_version=False):
         self.c = Conn(node.port)
         self.c.cmd("replconf", "listening-port", port)
         self.c.cmd("replconf", "capa", "eof", "capa", "psync2")
-        self.reply = self.c.cmd("psync", replid, offset)
+        if new_version:
+            self.c.cmd("replconf", "capa", "remembers-new-id")
+        if uuid:
+            self.c.cmd("replconf", "uuid", uuid)
+        try:
+            self.reply, self.retry = self.c.cmd("psync", replid, offset), False
+        except RuntimeError as e:
+            expect(str(e).startswith("LOADING"), "PSYNC got %s" % e)
+            self.reply, self.retry, self.partial = str(e), True, False
+            self.c.close()
+            return
         self.partial = self.reply.startswith("CONTINUE")
         if self.partial:
             self.replid = (self.reply.split() + [replid])[1]
@@ -220,10 +235,10 @@ class Replica:
         else:
             _, self.replid, off = self.reply.split()
             self.offset = int(off)
-            self.skip_rdb()
+            self.rdb = self.read_rdb()
         self.pending = self.c.drain()  # from here on the stream is read from the socket
 
-    def skip_rdb(self):
+    def read_rdb(self):
         line = self.c.f.readline()
         while line == b"\n":
             line = self.c.f.readline()
@@ -232,8 +247,8 @@ class Replica:
             mark, buf = line[5:-2], b""
             while not buf.endswith(mark):
                 buf += self.c.f.read(1)
-        else:
-            self.c.f.read(int(line[1:]))
+            return buf[:-len(mark)]
+        return self.c.f.read(int(line[1:]))
 
     def read_until(self, needle, timeout=5.0):
         self.c.sock.settimeout(0.2)
@@ -398,32 +413,130 @@ def case_foreign_id(server, workdir):
         node.stop()
 
 
-def case_old_id_again(server, workdir):
-    node, replid, offset = restarted(server, workdir, "oldid")
+class OldPeer:
+    """The master side of an active replica up to 6.3.5: it answers the handshake, no PSYNC."""
+
+    def __init__(self, load_mode, active=True, silent=0.0):
+        self.uuid = str(uuid.uuid4())
+        self.capa = "+OK active-replica" if active else "+OK"
+        self.load_mode, self.silent_until, self.asked = load_mode, time.time() + silent, False
+        self.srv = socket.create_server(("127.0.0.1", 0))
+        self.port = self.srv.getsockname()[1]
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self):
+        while True:
+            try:
+                sock = self.srv.accept()[0]
+            except OSError:
+                return
+            if time.time() < self.silent_until:
+                sock.close()
+            else:
+                threading.Thread(target=self.serve, args=(sock,), daemon=True).start()
+
+    def serve(self, sock):
+        f = sock.makefile("rb")
+        try:
+            while True:
+                args = [f.read(int(f.readline()[1:]) + 2)[:-2].decode() for _ in range(int(f.readline()[1:]))]
+                if args[0] == "CONFIG":
+                    self.asked = True
+                    reply = "-NOPERM this user has no permissions" if self.load_mode is None else \
+                        "*2\r\n$19\r\nrepl-diskless-load\r\n$%d\r\n%s" % (len(self.load_mode), self.load_mode)
+                elif args[0] == "PSYNC":
+                    reply = "-LOADING not now"
+                else:
+                    reply = {"capa": self.capa, "uuid": "+" + self.uuid}.get(args[1] if args[1:] else "", "+OK")
+                sock.sendall(reply.encode() + b"\r\n")
+        except (OSError, ValueError):
+            sock.close()
+
+    def close(self):
+        self.srv.close()
+
+
+EMPTY_RDB = b"REDIS0009\xff" + bytes(8)
+
+
+def old_peer(server, workdir, name, *args, new_version=False, **kw):
+    """How a restarted node answers a replica that is also its master; its PSYNC reply."""
+    peer = OldPeer(*args, **kw)
+    node = Node(server, workdir, name, masters=[peer.port])
     try:
-        r = Replica(node, replid, offset + 1, port=5)
-        expect(r.partial, "PSYNC got %r" % r.reply)
-        node.call("set", "k1", "FIRSTPART")
-        expect(r.read_until(b"FIRSTPART"), "no stream")
+        node.start()
+        r = Replica(node)
+        node.call("set", "seed:last", "SEEDLAST")
+        expect(r.read_until(b"SEEDLAST"), "no replication stream")
+        node.stop()
+        r.read_until(b"\0nothing", timeout=0.3)
         r.close()
-        node.call("set", "k2", "SECONDPART")
-        other = Replica(node, replid, r.offset + 1, port=6)
-        expect(not other.partial, "a replica that never continued was accepted past the old ID")
-        other.close()
-        again = Replica(node, replid, r.offset + 1, port=5)
-        expect(again.partial, "the old ID %s at %d got %r" % (replid, r.offset + 1, again.reply))
-        expect(again.read_until(b"SECONDPART"), "no stream after the reconnect")
+        peer.asked = False
+        peer.silent_until = time.time() + kw.get("silent", 0)
+        node.start()
+        if not kw.get("silent"):
+            wait_for("the handshake of the node with its master", lambda: peer.asked, 10)
+        node.call("set", "early", "EARLYWRITE")
+        for tries in range(8):
+            again = Replica(node, r.replid, r.offset + 1, uuid=peer.uuid, new_version=new_version)
+            if not again.retry:
+                break
+            time.sleep(1)
+        expect(again.partial or again.rdb == EMPTY_RDB, "a full copy instead of a partial resync")
+        expect(again.read_until(b"EARLYWRITE"), "the stream does not continue at the old offset")
+        expect(node.info()["sync_full"] == "0", "sync_full grew")
         again.close()
+        if not again.partial:
+            expect(again.replid != r.replid, "no new ID")
+            node.call("set", "later", "SECONDPART")
+            third = Replica(node, again.replid, again.offset + 1, uuid=peer.uuid)
+            expect(third.partial, "the new ID got %r" % third.reply)
+            expect(third.read_until(b"SECONDPART"), "no stream after the reconnect")
+            third.close()
+        return again, tries
     finally:
         node.stop()
-    node, replid, ahead, _ = stale(server, workdir, "oldidstale")
+        peer.close()
+
+
+def case_old_peer(server, workdir):
+    r, _ = old_peer(server, workdir, "oldpeer", "disabled")
+    expect(not r.partial, "an old active replica must get the new ID with an empty full copy: %r" % r.reply)
+
+
+def case_old_peer_first(server, workdir):
+    r, tries = old_peer(server, workdir, "oldpeerfirst", "disabled", silent=2.5)
+    expect(tries, "the node could not know this replica yet, it must ask for a retry")
+    expect(not r.partial, "after the retry: %r" % r.reply)
+
+
+def case_old_peer_flushes(server, workdir):
+    for name, args, kw in (("swapdb", ("swapdb",), {}), ("noperm", (None,), {}),
+                           ("passive", ("disabled",), {"active": False}),
+                           ("newversion", ("disabled",), {"new_version": True})):
+        r, _ = old_peer(server, workdir, "peer-" + name, *args, **kw)
+        expect(r.partial, "%s: an empty full copy would destroy or not help: %r" % (name, r.reply))
+
+
+def case_ahead_of_old(server, workdir):
+    """The node came back with a stale RDB and one replica has continued from there.
+
+    Another replica had read more of the lost history. The first one takes a
+    full copy from it and with the copy its position: the old ID at an offset
+    that exists in the new history too, but means something else there.
+    """
+    node, replid, ahead, saved = stale(server, workdir, "aheadold")
     try:
+        r = Replica(node, replid, saved + 1, port=7)
+        node.call("set", "part", "NEWHISTORY")
+        expect(r.read_until(b"NEWHISTORY"), "no stream")
+        r.close()
+        expect(r.offset < ahead, "the replica has read too much for this case")
         for i in range(60):
             node.call("set", "new:%d" % i, "z" * 50)
-        for _ in range(2):
-            r = Replica(node, replid, ahead + 1, port=7)
-            expect(not r.partial, "a replica ahead of the RDB was accepted")
-            r.close()
+        again = Replica(node, replid, ahead + 1, port=7)
+        expect(not again.partial, "PSYNC %d accepted, the replica never gets %d..%d" % (ahead + 1, r.offset + 1, ahead))
+        again.close()
     finally:
         node.stop()
 
@@ -484,7 +597,10 @@ CASES = {
     "stale-passed": case_stale_passed,
     "behind": case_behind,
     "foreign-id": case_foreign_id,
-    "old-id-again": case_old_id_again,
+    "old-peer": case_old_peer,
+    "old-peer-first": case_old_peer_first,
+    "old-peer-flushes": case_old_peer_flushes,
+    "ahead-of-old": case_ahead_of_old,
     "full-copy": case_full_copy,
     "full-copy-alone": case_full_copy_alone,
 }
@@ -583,7 +699,8 @@ class Writers:
     stream, list, hash and zset; shared[key] are the confirmed elements.
     """
 
-    def __init__(self, nodes, shared=False):
+    def __init__(self, nodes, shared=False, pause=0.001):
+        self.pause = pause
         self.stopped = threading.Event()
         self.acked = {n.name: [] for n in nodes}
         self.shared = {k: set() for k in SHARED} if shared else None
@@ -615,7 +732,7 @@ class Writers:
                     for key, command in SHARED.items():
                         conn.cmd(*[a.replace("ITEM", item) for a in command])
                         self.shared[key].add(item.encode())
-                time.sleep(0.001)
+                time.sleep(self.pause)
             except (OSError, RuntimeError):
                 conn = None
                 time.sleep(0.02)

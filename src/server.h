@@ -1657,6 +1657,7 @@ struct client {
     int slave_listening_port; /* As configured with: REPLCONF listening-port */
     char *slave_addr;       /* Optionally given by REPLCONF ip-address */
     int slave_capa;         /* Slave capabilities: SLAVE_CAPA_* bitwise OR. */
+    bool fRemembersNewId;   /* This replica keeps the ID it gets with +CONTINUE, up to 6.3.5 they do not. */
     multiState mstate;      /* MULTI/EXEC state */
     int btype;              /* Type of blocking op if CLIENT_BLOCKED. */
     blockingState bpop;     /* blocking state */
@@ -1882,6 +1883,8 @@ struct redisMaster {
     long long master_initial_offset;           /* Master PSYNC offset. */
 
     bool isActive = false;
+    bool fAskedLoadMode = false; /* The handshake has a CONFIG GET whose reply we must read. */
+    bool fMergesCopies = false;  /* This master adds a full copy to its data and flushes nothing. */
     bool isKeydbFastsync = false;
     int repl_state;          /* Replication status if the instance is a replica */
     off_t repl_transfer_size; /* Size of RDB to read from master during sync. */
