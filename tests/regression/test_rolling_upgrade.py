@@ -4,10 +4,16 @@
 Starts a ring with the given old binaries, then restarts the nodes one by one
 with the new binary and reports, for every step, how many full copies each node
 served. Every step is a clean restart, a pause until the counters are quiet,
-and a network blip on the restarted node. At the end all keys and all stream
-IDs must be the same on every node, nothing acknowledged may be lost, and once
-the whole ring runs the new version another round of restarts must need no full
-copy at all.
+and a drop of the links between the restarted node and its peers (--drop all)
+or only one of them (--drop pair). At the end all keys and all stream IDs must
+be the same on every node, nothing acknowledged may be lost, and once the whole
+ring runs the new version another round of restarts must need no full copy.
+
+--shared adds a stream, a list, a hash and a zset that all three nodes write at
+the same time. A full copy replaces or keeps a key as a whole, it never merges
+the elements. --idle N runs the same load without any restart: concurrent XADD
+to one stream from several masters loses entries by itself, this shows how many.
+The stream is therefore printed but does not fail the test.
 
 Full copies while old versions are still in the ring are expected (they do not
 remember the new replication ID of an upgraded master) and are only reported.
@@ -26,7 +32,8 @@ The first node is behind a slow link, as in production.
 
 Usage: test_rolling_upgrade.py --new-server BIN \\
            --node ct106=BIN635 --node ct178=BIN635 --node ct133=BIN634 \\
-           [--order ct106,ct178,ct133] [--keys 20000] [--no-blip]
+           [--order ct106,ct178,ct133] [--keys 20000] [--shared]
+           [--drop none|all|pair] [--drop-seconds 0.3] [--idle SECONDS]
            [--conf 'SETTING VALUE']... [--report-only]
 Exit code 0 = pass, 1 = regression.
 """
@@ -40,7 +47,7 @@ import tempfile
 import time
 
 from repro_restart_backlog_psync import (
-    Conn, Node, SlowLink, Writers, check_streams, expect, wait_for)
+    Conn, Node, SlowLink, Writers, check_shared, check_streams, expect, wait_for)
 
 # INFO learns the offset of a replica once a second, and this load writes over
 # 1 MB/s. Far above that, and still far below the 128 MB of the backlog.
@@ -75,13 +82,25 @@ def all_keys(node):
 
 
 def strings(node):
-    keys = [k for k in all_keys(node) if not k.startswith(b"s:")]
+    keys = [k for k in all_keys(node) if not k.startswith((b"s:", b"shared:"))]
     return dict(zip(keys, pipeline(node, [(b"get", k) for k in keys])))
 
 
 class Ring:
     def __init__(self, nodes):
+        """Every link goes through a proxy; those to the first node are slow."""
         self.nodes, self.seen = nodes, {}
+        self.links = {(n.name, m.name): SlowLink(m.port, 0.04 if m is nodes[0] else 0)
+                      for n in nodes for m in nodes if n is not m}
+
+    def masters_of(self, node):
+        return [link.port for (n, _), link in self.links.items() if n == node.name]
+
+    def cut(self, node, peers, seconds):
+        for (a, b), link in self.links.items():
+            if node.name in (a, b) and (a in peers or b in peers):
+                link.cut(seconds)
+        time.sleep(seconds)
 
     def counters(self):
         """name -> (sync_full, sync_partial_ok), or None while the ring is not in sync.
@@ -144,7 +163,7 @@ def show(d):
     return ", ".join("%s %d full / %d partial" % (n, f, p) for n, (f, p) in d.items())
 
 
-def step(ring, node, label, blip):
+def step(ring, node, label, peers, seconds):
     before = ring.counters()
     t = time.time()
     node.stop()
@@ -154,11 +173,10 @@ def step(ring, node, label, blip):
     print("%s: restart, settled in %.0f s: served %s" % (label, time.time() - t, show(restart)), flush=True)
     ring.refusals()
     full = sum(f for f, _ in restart.values())
-    if blip:
-        node.call("client", "kill", "type", "replica")
-        time.sleep(0.3)
-        served = delta(after, ring.settle("blip on " + node.name))
-        print("%s: blip: served %s" % (label, show(served)), flush=True)
+    if peers:
+        ring.cut(node, peers, seconds)
+        served = delta(after, ring.settle("link drop on " + node.name))
+        print("%s: %.1f s without %s: served %s" % (label, seconds, "+".join(peers), show(served)), flush=True)
         ring.refusals()
         full += sum(f for f, _ in served.values())
     return full
@@ -171,7 +189,11 @@ def main():
     ap.add_argument("--order", help="comma-separated node names, default: as given")
     ap.add_argument("--keys", type=int, default=20000, help="keys loaded before the upgrade")
     ap.add_argument("--value-size", type=int, default=300)
-    ap.add_argument("--no-blip", action="store_true", help="only restarts, no link drops between them")
+    ap.add_argument("--drop", choices=("none", "all", "pair"), default="all",
+                    help="links of the restarted node to drop after each step")
+    ap.add_argument("--drop-seconds", type=float, default=0.3)
+    ap.add_argument("--shared", action="store_true", help="also write keys shared by all nodes")
+    ap.add_argument("--idle", type=float, help="no upgrade, only the load for this many seconds")
     ap.add_argument("--conf", action="append", default=[], help="an extra config line for every node")
     ap.add_argument("--report-only", action="store_true", help="exit 0 even if the data differs")
     args = ap.parse_args()
@@ -184,12 +206,10 @@ def main():
     workdir = tempfile.mkdtemp(prefix="keydb-upgrade-")
     nodes = [Node(os.path.abspath(s), workdir, n) for n, s in specs]
     by_name = {n.name: n for n in nodes}
-    far = SlowLink(nodes[0].port)
-    ring, writers = Ring(nodes), Writers(nodes)
+    ring, writers = Ring(nodes), Writers(nodes, args.shared)
     try:
         for n in nodes:
-            n.write_conf([far.port if p is nodes[0] else p.port for p in nodes if p is not n],
-                         LIMITS + tuple(args.conf))
+            n.write_conf(ring.masters_of(n), LIMITS + tuple(args.conf))
         nodes[0].start()
         value = b"x" * args.value_size
         pipeline(nodes[0], [(b"set", b"seed:%d" % i, b"%d:" % i + value) for i in range(args.keys)])
@@ -202,11 +222,19 @@ def main():
         ring.settle("the ring under load")
         ring.seen = {n.name: os.path.getsize(n.log) for n in nodes}
 
-        for i, name in enumerate(order, 1):
-            node = by_name[name]
-            node.server = os.path.abspath(args.new_server)
-            step(ring, node, "step %d, %s -> new" % (i, name), not args.no_blip)
-        extra = sum(step(ring, by_name[name], "all new, %s again" % name, not args.no_blip) for name in order)
+        def peers(name):
+            others = order[order.index(name) + 1:] + order[:order.index(name)]
+            return {"none": [], "all": others, "pair": others[:1]}[args.drop]
+
+        extra = 0
+        if args.idle:
+            time.sleep(args.idle)
+        else:
+            for i, name in enumerate(order, 1):
+                by_name[name].server = os.path.abspath(args.new_server)
+                step(ring, by_name[name], "step %d, %s -> new" % (i, name), peers(name), args.drop_seconds)
+            extra = sum(step(ring, by_name[name], "all new, %s again" % name, peers(name), args.drop_seconds)
+                        for name in order)
 
         writers.stop()
         for n in nodes:
@@ -214,6 +242,10 @@ def main():
                 rejected = f.read().count("Command didn't execute")
             print("%s: %d replicated writes rejected while loading" % (n.name, rejected))
         failures = check_streams(nodes, writers.acked, 20)
+        if args.shared:
+            for key, lost in check_shared(nodes, writers.shared).items():
+                if key != "shared:stream":  # loses entries without any full copy
+                    failures += ["%s: %s lacks %d" % (key, n, len(v)) for n, v in lost.items() if v]
         data = [strings(n) for n in nodes]
         diff = {k for d in data[1:] for k in d.keys() | data[0].keys() if d.get(k) != data[0].get(k)}
         print("keys: %s on the nodes, %d differ" % ([len(d) for d in data], len(diff)))

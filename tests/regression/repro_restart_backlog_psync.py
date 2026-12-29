@@ -477,9 +477,20 @@ class SlowLink:
 
     def __init__(self, port, delay=0.04):
         self.target, self.delay = port, delay
+        self.down_until, self.open = 0.0, []
         self.srv = socket.create_server(("127.0.0.1", 0))
         self.port = self.srv.getsockname()[1]
         threading.Thread(target=self.accept, daemon=True).start()
+
+    def cut(self, seconds):
+        """Drop the link and refuse new connections for a while."""
+        self.down_until = time.time() + seconds
+        pairs, self.open = self.open, []
+        for sock in pairs:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     def accept(self):
         while True:
@@ -487,12 +498,16 @@ class SlowLink:
                 near = self.srv.accept()[0]
             except OSError:
                 return
+            if time.time() < self.down_until:
+                near.close()
+                continue
             try:
                 far = socket.create_connection(("127.0.0.1", self.target), timeout=5)
             except OSError:
                 near.close()
                 continue
             far.settimeout(None)
+            self.open += [near, far]
             for a, b in ((near, far), (far, near)):
                 q = queue.Queue()
                 threading.Thread(target=self.read, args=(a, q), daemon=True).start()
@@ -527,11 +542,16 @@ def stream_ids(node, key):
 
 
 class Writers:
-    """One writer per node; acked[name] are the stream IDs the node confirmed."""
+    """One writer per node; acked[name] are the stream IDs the node confirmed.
 
-    def __init__(self, nodes):
+    With shared=True every node also adds elements "name:number" to the same
+    stream, list, hash and zset; shared[key] are the confirmed elements.
+    """
+
+    def __init__(self, nodes, shared=False):
         self.stopped = threading.Event()
         self.acked = {n.name: [] for n in nodes}
+        self.shared = {k: set() for k in SHARED} if shared else None
         self.threads = [threading.Thread(target=self.run, args=(n,), daemon=True) for n in nodes]
 
     def start(self):
@@ -555,10 +575,60 @@ class Writers:
                 # Never written again: an overwrite would hide a lost SET.
                 conn.cmd("set", "k:%s:%d" % (node.name, i), "v%d" % i * 20, "ex", 3600)
                 i += 1
+                if self.shared is not None:
+                    item = "%s:%d" % (node.name, i)
+                    for key, command in SHARED.items():
+                        conn.cmd(*[a.replace("ITEM", item) for a in command])
+                        self.shared[key].add(item.encode())
                 time.sleep(0.001)
             except (OSError, RuntimeError):
                 conn = None
                 time.sleep(0.02)
+
+
+# The stream is last and never awaited: an entry with an ID below the last one is
+# rejected on the other nodes, so concurrent XADD loses entries on a healthy ring.
+SHARED = {
+    "shared:list": ("rpush", "shared:list", "ITEM"),
+    "shared:hash": ("hset", "shared:hash", "ITEM", "1"),
+    "shared:zset": ("zadd", "shared:zset", "1", "ITEM"),
+    "shared:stream": ("xadd", "shared:stream", "*", "item", "ITEM"),
+}
+
+
+def shared_items(node, key):
+    kind = key.split(":")[1]
+    if kind == "stream":
+        return [e[1][1] for e in node.call("xrange", key, "-", "+")]
+    if kind == "list":
+        return node.call("lrange", key, 0, -1)
+    return node.call("hkeys", key) if kind == "hash" else node.call("zrange", key, 0, -1)
+
+
+def check_shared(nodes, shared, timeout=20.0):
+    """key -> {node: confirmed elements it does not have}; prints a table."""
+    out, end = {}, time.time() + timeout
+    for key, acked in shared.items():
+        while True:
+            have = {n.name: shared_items(n, key) for n in nodes}
+            lost = {name: acked - set(items) for name, items in have.items()}
+            if not any(lost.values()) or time.time() > end or key == "shared:stream":
+                break
+            time.sleep(0.5)
+        out[key] = lost
+        print("  %s: %d confirmed, missing %s, duplicates %s" % (
+            key, len(acked),
+            ", ".join("%s %d" % (n, len(v)) for n, v in lost.items()),
+            ", ".join("%s %d" % (n, len(v) - len(set(v))) for n, v in have.items())))
+        for name, items in lost.items():
+            authors = {}
+            for item in items:
+                author = item.decode().split(":")[0]
+                authors[author] = authors.get(author, 0) + 1
+            if authors:
+                print("    %s lacks what was written on: %s" % (
+                    name, ", ".join("%s %d" % a for a in sorted(authors.items()))))
+    return out
 
 
 def check_streams(nodes, acked, timeout=20.0):
