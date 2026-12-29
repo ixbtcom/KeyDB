@@ -23,6 +23,9 @@ own partial resync first.
   old-peer      an active replica up to 6.3.5 ignores the new ID in +CONTINUE: it
                 gets it with an empty full copy, the stream goes on without a gap
   old-peer-first  the same when it returns before the node has met it as a master
+  old-peer-late  the same after an RDB that loads longer than the node waits
+  old-peer-slow  its answer to CONFIG GET comes after the timeout: it must not be
+                taken for the answer to PSYNC, that ends in a full copy
   old-peer-flushes  a replica that would flush its data (swapdb, not active), one
                 we cannot ask and one that remembers the ID: +CONTINUE as before
   ahead-of-old  one replica has continued with the old ID, another had read more
@@ -47,6 +50,7 @@ Exit code 0 = pass, 1 = regression.
 import argparse
 import os
 import queue
+import re
 import shutil
 import signal
 import socket
@@ -277,12 +281,23 @@ class Replica:
         self.offset += len(buf)
         return buf
 
+    def expect_stream_from(self, offset, timeout=5.0):
+        """The reply gave this offset, and the next byte starts a command."""
+        expect(self.offset == offset, "the reply has the offset %d instead of %d" % (self.offset, offset))
+        self.c.sock.settimeout(timeout)
+        while self.pending.count(b"\r\n") < 3:
+            part = self.c.sock.recv(65536)
+            expect(part, "no stream")
+            self.pending += part
+        expect(re.match(rb"\*\d+\r\n\$7\r\nRREPLAY\r\n", self.pending),
+               "the stream starts inside a command: %r" % self.pending[:60])
+
     def close(self):
         self.c.close()
 
 
-def seeded_node(server, workdir, name):
-    node = Node(server, workdir, name, masters=[free_port()])
+def seeded_node(server, workdir, name, master=None):
+    node = Node(server, workdir, name, masters=[master or free_port()])
     node.start()
     r = Replica(node)
     expect(not r.partial, "the first sync must be full")
@@ -306,9 +321,9 @@ def restarted(server, workdir, name):
     return node, replid, offset
 
 
-def stale(server, workdir, name):
+def stale(server, workdir, name, master=None):
     """kill -9 after BGSAVE and more writes; the replica is ahead of the RDB."""
-    node, r = seeded_node(server, workdir, name)
+    node, r = seeded_node(server, workdir, name, master)
     node.call("save")
     saved = rdb_history(node.rdb)
     for i in range(20):
@@ -416,8 +431,9 @@ def case_foreign_id(server, workdir):
 class OldPeer:
     """The master side of an active replica up to 6.3.5: it answers the handshake, no PSYNC."""
 
-    def __init__(self, load_mode, active=True, silent=0.0):
-        self.uuid = str(uuid.uuid4())
+    def __init__(self, load_mode, active=True, silent=0.0, slow=0.0):
+        self.uuid, self.commands = str(uuid.uuid4()), []
+        self.slow = slow  # delay of the next reply to CONFIG GET
         self.capa = "+OK active-replica" if active else "+OK"
         self.load_mode, self.silent_until, self.asked = load_mode, time.time() + silent, False
         self.srv = socket.create_server(("127.0.0.1", 0))
@@ -440,10 +456,13 @@ class OldPeer:
         try:
             while True:
                 args = [f.read(int(f.readline()[1:]) + 2)[:-2].decode() for _ in range(int(f.readline()[1:]))]
+                self.commands.append(args[0])
                 if args[0] == "CONFIG":
+                    delay, self.slow = self.slow, 0
+                    time.sleep(delay)
                     self.asked = True
                     reply = "-NOPERM this user has no permissions" if self.load_mode is None else \
-                        "*2\r\n$19\r\nrepl-diskless-load\r\n$%d\r\n%s" % (len(self.load_mode), self.load_mode)
+                        "*2\r\n$18\r\nrepl-diskless-load\r\n$%d\r\n%s" % (len(self.load_mode), self.load_mode)
                 elif args[0] == "PSYNC":
                     reply = "-LOADING not now"
                 else:
@@ -459,7 +478,7 @@ class OldPeer:
 EMPTY_RDB = b"REDIS0009\xff" + bytes(8)
 
 
-def old_peer(server, workdir, name, *args, new_version=False, **kw):
+def old_peer(server, workdir, name, *args, new_version=False, load_delay=0, **kw):
     """How a restarted node answers a replica that is also its master; its PSYNC reply."""
     peer = OldPeer(*args, **kw)
     node = Node(server, workdir, name, masters=[peer.port])
@@ -471,9 +490,13 @@ def old_peer(server, workdir, name, *args, new_version=False, **kw):
         node.stop()
         r.read_until(b"\0nothing", timeout=0.3)
         r.close()
-        peer.asked = False
-        peer.silent_until = time.time() + kw.get("silent", 0)
+        peer.asked, peer.slow = False, kw.get("slow", 0)
+        peer.commands.clear()
+        if load_delay:
+            node.write_conf([peer.port], ["key-load-delay %d" % (load_delay * 1000000)])
+            peer.silent_until = float("inf")
         node.start()
+        peer.silent_until = time.time() + kw.get("silent", 0)
         if not kw.get("silent"):
             wait_for("the handshake of the node with its master", lambda: peer.asked, 10)
         node.call("set", "early", "EARLYWRITE")
@@ -483,6 +506,8 @@ def old_peer(server, workdir, name, *args, new_version=False, **kw):
                 break
             time.sleep(1)
         expect(again.partial or again.rdb == EMPTY_RDB, "a full copy instead of a partial resync")
+        expect("SYNC" not in peer.commands, "the node fell back to SYNC: %s" % peer.commands)
+        again.expect_stream_from(r.offset)
         expect(again.read_until(b"EARLYWRITE"), "the stream does not continue at the old offset")
         expect(node.info()["sync_full"] == "0", "sync_full grew")
         again.close()
@@ -510,6 +535,17 @@ def case_old_peer_first(server, workdir):
     expect(not r.partial, "after the retry: %r" % r.reply)
 
 
+def case_old_peer_late(server, workdir):
+    r, tries = old_peer(server, workdir, "oldpeerlate", "disabled", silent=2.5, load_delay=11)
+    expect(tries, "the node could not know this replica yet, it must ask for a retry")
+    expect(not r.partial, "after the retry: %r" % r.reply)
+
+
+def case_old_peer_slow(server, workdir):
+    r, _ = old_peer(server, workdir, "oldpeerslow", "disabled", slow=6)
+    expect(not r.partial, "after the slow reply: %r" % r.reply)
+
+
 def case_old_peer_flushes(server, workdir):
     for name, args, kw in (("swapdb", ("swapdb",), {}), ("noperm", (None,), {}),
                            ("passive", ("disabled",), {"active": False}),
@@ -525,20 +561,24 @@ def case_ahead_of_old(server, workdir):
     full copy from it and with the copy its position: the old ID at an offset
     that exists in the new history too, but means something else there.
     """
-    node, replid, ahead, saved = stale(server, workdir, "aheadold")
+    peer = OldPeer("disabled")
+    node, replid, ahead, saved = stale(server, workdir, "aheadold", peer.port)
     try:
-        r = Replica(node, replid, saved + 1, port=7)
+        wait_for("the handshake after the restart", lambda: peer.commands.count("CONFIG") > 0)
+        r = Replica(node, replid, saved + 1, port=7, uuid=peer.uuid)
+        expect(not r.partial and r.rdb == EMPTY_RDB, "the replica did not reach the new branch: %r" % r.reply)
         node.call("set", "part", "NEWHISTORY")
         expect(r.read_until(b"NEWHISTORY"), "no stream")
         r.close()
         expect(r.offset < ahead, "the replica has read too much for this case")
         for i in range(60):
             node.call("set", "new:%d" % i, "z" * 50)
-        again = Replica(node, replid, ahead + 1, port=7)
-        expect(not again.partial, "PSYNC %d accepted, the replica never gets %d..%d" % (ahead + 1, r.offset + 1, ahead))
+        again = Replica(node, replid, ahead + 1, port=7, uuid=peer.uuid)
+        expect(not again.partial and again.rdb != EMPTY_RDB, "PSYNC %d accepted, the replica never gets %d..%d" % (ahead + 1, r.offset + 1, ahead))
         again.close()
     finally:
         node.stop()
+        peer.close()
 
 
 def after_full_copy(server, workdir, name, with_replica):
@@ -599,6 +639,8 @@ CASES = {
     "foreign-id": case_foreign_id,
     "old-peer": case_old_peer,
     "old-peer-first": case_old_peer_first,
+    "old-peer-late": case_old_peer_late,
+    "old-peer-slow": case_old_peer_slow,
     "old-peer-flushes": case_old_peer_flushes,
     "ahead-of-old": case_ahead_of_old,
     "full-copy": case_full_copy,

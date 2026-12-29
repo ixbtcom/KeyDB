@@ -927,13 +927,15 @@ static OldReplica needsIdByFullResync(client *c)
         redisMaster *mi = (redisMaster*)listNodeValue(ln);
         const client *master = mi->master ? mi->master : mi->cached_master;
         /* The UUID is new after every start: this is the very process we asked. */
-        if (FSameUuidNoNil(mi->master_uuid, c->uuid) || (master && FSameUuidNoNil(master->uuid, c->uuid)))
-            return mi->fMergesCopies ? OldReplica::Yes : OldReplica::No;
-        if (mi->master == nullptr)
+        bool fSame = FSameUuidNoNil(mi->master_uuid, c->uuid) || (master && FSameUuidNoNil(master->uuid, c->uuid));
+        if (fSame && mi->copyMode != redisMaster::CopyMode::Unknown)
+            return mi->copyMode == redisMaster::CopyMode::Merges ? OldReplica::Yes : OldReplica::No;
+        if (fSame || mi->master == nullptr)
             fPending = true;
     }
-    /* After our start a replica can come back before our own handshake with it. */
-    return fPending && g_pserver->unixtime - cserver.stat_starttime < WAIT_FOR_MASTERS
+    /* After our start a replica can come back before our own handshake with it.
+     * We are told nothing before the RDB is loaded, so the wait begins there. */
+    return fPending && time(NULL) - g_pserver->startup_load_end < WAIT_FOR_MASTERS
         ? OldReplica::NotKnownYet : OldReplica::No;
 }
 
@@ -3660,6 +3662,7 @@ retry_connect:
         if (err) goto write_error;
 
         /* For needsIdByFullResync(): only a node with a previous ID has to know. */
+        mi->copyMode = redisMaster::CopyMode::Unknown;
         mi->fAskedLoadMode = g_pserver->fActiveReplica && g_pserver->second_replid_offset != -1;
         if (mi->fAskedLoadMode) {
             err = sendCommand(conn,"CONFIG","GET","repl-diskless-load",NULL);
@@ -3752,20 +3755,25 @@ retry_connect:
         err = NULL;
         if (mi->fAskedLoadMode) {
             /* With "swapdb" even an active replica drops its data before a load.
-             * An error, for instance from the ACL, means that we do not know. */
-            mi->fMergesCopies = false;
-            err = receiveSynchronousResponse(mi, conn);
-            for (int items = err[0] == '*' ? atoi(err+1) : 0; items > 0; --items) {
-                sdsfree(err);
-                err = receiveSynchronousResponse(mi, conn);     // the length
-                if (err[0] == '-') break;
-                sdsfree(err);
+             * The same is assumed after an error reply, for instance from the ACL. */
+            mi->copyMode = redisMaster::CopyMode::Flushes;
+            int lines = 1;      // then a length and a value for every item
+            for (int i = 0; i < lines; ++i) {
                 err = receiveSynchronousResponse(mi, conn);
-                if (!strcmp(err, "disabled") || !strcmp(err, "on-empty-db"))
-                    mi->fMergesCopies = mi->isActive;
+                if (!strncmp(err, "-Reading from master:", 21)) {
+                    /* A late reply would be taken for the reply to PSYNC. */
+                    serverLog(LL_WARNING, "No reply to CONFIG GET from MASTER: %s", err);
+                    sdsfree(err);
+                    mi->copyMode = redisMaster::CopyMode::Unknown;
+                    goto error;
+                }
+                if (i == 0 && err[0] == '*')
+                    lines += 2 * atoi(err+1);
+                else if (mi->isActive && (!strcmp(err, "disabled") || !strcmp(err, "on-empty-db")))
+                    mi->copyMode = redisMaster::CopyMode::Merges;
+                sdsfree(err);
+                err = NULL;
             }
-            sdsfree(err);
-            err = NULL;
         }
         mi->repl_state = REPL_STATE_SEND_PSYNC;
         // fallthrough
