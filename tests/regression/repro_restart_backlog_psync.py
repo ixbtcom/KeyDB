@@ -90,6 +90,11 @@ class Conn:
         self.send(*args)
         return self.read()
 
+    def drain(self):
+        """What the buffered reader has already taken from the socket."""
+        self.sock.settimeout(0)
+        return self.f.read(len(self.f.peek()))
+
     def close(self):
         self.f.close()
         self.sock.close()
@@ -207,6 +212,7 @@ class Replica:
             _, self.replid, off = self.reply.split()
             self.offset = int(off)
             self.skip_rdb()
+        self.pending = self.c.drain()  # from here on the stream is read from the socket
 
     def skip_rdb(self):
         line = self.c.f.readline()
@@ -222,7 +228,8 @@ class Replica:
 
     def read_until(self, needle, timeout=5.0):
         self.c.sock.settimeout(0.2)
-        buf, end = b"", time.time() + timeout
+        buf, end = self.pending, time.time() + timeout
+        self.pending = b""
         while needle not in buf and time.time() < end:
             try:
                 part = self.c.sock.recv(65536)
@@ -235,6 +242,16 @@ class Replica:
             buf += part
         self.offset += len(buf)
         return needle in buf
+
+    def read_exactly(self, size, timeout=10.0):
+        self.c.sock.settimeout(timeout)
+        buf, self.pending = self.pending, b""
+        while len(buf) < size:
+            part = self.c.sock.recv(1 << 18)
+            expect(part, "the stream ended after %d of %d bytes" % (len(buf), size))
+            buf += part
+        self.offset += len(buf)
+        return buf
 
     def close(self):
         self.c.close()

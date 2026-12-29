@@ -38,6 +38,7 @@ import time
 from repro_restart_backlog_psync import (
     Conn, Node, SlowLink, Writers, check_streams, expect, wait_for)
 
+MAX_LAG = 1 << 20
 LIMITS = ("repl-backlog-size 128mb", "client-output-buffer-limit replica 2gb 2gb 600")
 
 
@@ -74,24 +75,45 @@ def strings(node):
 
 class Ring:
     def __init__(self, nodes):
-        self.nodes = nodes
-
-    def up(self):
-        return all(n.links() == (2, 2) for n in self.nodes)
+        self.nodes, self.seen = nodes, {}
 
     def counters(self):
+        """name -> (sync_full, sync_partial_ok), or None while the ring is not in sync.
+
+        A loaded full copy is sent on to the other replicas, which is more than
+        the backlog holds. A node restarted before it has read that stream needs
+        one more full copy, so the lag counts, not only the links.
+        """
         out = {}
         for n in self.nodes:
+            if n.links() != (2, 2):
+                return None
             i = n.info()
+            end = int(i["master_repl_offset"])
+            read = [int(v.split("offset=")[1].split(",")[0])
+                    for k, v in i.items() if k.startswith("slave") and "offset=" in v]
+            if len(read) != 2 or end - min(read) > MAX_LAG:
+                return None
             out[n.name] = (int(i["sync_full"]), int(i["sync_partial_ok"]))
         return out
 
+    def refusals(self):
+        """Why partial resyncs were refused since the last call."""
+        for n in self.nodes:
+            with open(n.log, errors="replace") as f:
+                f.seek(self.seen.get(n.name, 0))
+                text = f.read()
+                self.seen[n.name] = f.tell()
+            for line in text.splitlines():
+                if "Partial resynchronization not accepted" in line or "Unable to partial resync" in line:
+                    print("    %s: %s" % (n.name, line.split(" ", 6)[-1][:230]))
+
     def settle(self, what, quiet=3.0, timeout=180.0):
-        """All links are up and no node has served a new copy for a while."""
+        """In sync, and no node has served a new copy for a while."""
         end, last, since = time.time() + timeout, None, time.time()
         while time.time() < end:
             try:
-                now = self.counters() if self.up() else None
+                now = self.counters()
             except (OSError, RuntimeError, KeyError):
                 now = None
             if now is None or now != last:
@@ -121,12 +143,14 @@ def step(ring, node, label, blip):
     after = ring.settle("restart of " + node.name)
     restart = delta(before, after, node.name)
     print("%s: restart, settled in %.0f s: served %s" % (label, time.time() - t, show(restart)), flush=True)
+    ring.refusals()
     full = sum(f for f, _ in restart.values())
     if blip:
         node.call("client", "kill", "type", "replica")
         time.sleep(0.3)
         served = delta(after, ring.settle("blip on " + node.name))
         print("%s: blip: served %s" % (label, show(served)), flush=True)
+        ring.refusals()
         full += sum(f for f, _ in served.values())
     return full
 
@@ -166,7 +190,8 @@ def main():
         for n in nodes:
             wait_for("the data set on " + n.name, lambda: n.call("dbsize") == args.keys, 60)
         writers.start()
-        time.sleep(1)
+        ring.settle("the ring under load")
+        ring.seen = {n.name: os.path.getsize(n.log) for n in nodes}
 
         for i, name in enumerate(order, 1):
             node = by_name[name]

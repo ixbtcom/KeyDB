@@ -26,6 +26,7 @@ import re
 import shutil
 import signal
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -53,8 +54,22 @@ def node_conf(node, active, backlog, master=None):
         f.write("\n".join(lines) + "\n")
 
 
+def died(node, what):
+    try:
+        state = "exit code %d" % node.proc.wait(timeout=5)  # the crash report takes a moment
+    except subprocess.TimeoutExpired:
+        state = "does not answer"
+    lines = [x for x in node.tail(4000).splitlines() if "ASSERTION" in x or "==>" in x]
+    return AssertionError("%s: %s: %s" % (
+        what, state,
+        " ".join(x.split(" # ")[-1] for x in lines[:2]) or "no assertion in the log"))
+
+
 def offset(node):
-    return int(node.info()["master_repl_offset"])
+    try:
+        return int(node.info()["master_repl_offset"])
+    except (OSError, RuntimeError):
+        raise died(node, "INFO") from None
 
 
 def lonely_master(server, workdir, active, backlog):
@@ -75,8 +90,7 @@ def alive(node, what):
     try:
         expect(node.call("ping") == "PONG", what)
     except (OSError, RuntimeError):
-        lines = [x for x in node.tail(400).splitlines() if "ASSERTION" in x or "==>" in x]
-        raise AssertionError("%s: the server died: %s" % (what, " ".join(lines[:2]))) from None
+        raise died(node, what) from None
 
 
 def batch(node, value, last):
@@ -87,16 +101,6 @@ def batch(node, value, last):
         pass
     alive(node, "batch with a last value of %d bytes" % last)
     return offset(node) - before
-
-
-def read_exactly(replica, size):
-    sock, buf = replica.c.sock, b""
-    sock.settimeout(10)
-    while len(buf) < size:
-        part = sock.recv(1 << 18)
-        expect(part, "the stream ended after %d of %d bytes" % (len(buf), size))
-        buf += part
-    return buf
 
 
 def case_batch(server, workdir, active, backlog):
@@ -124,7 +128,7 @@ def case_batch(server, workdir, active, backlog):
             expect(hist == backlog, "the backlog is not full: %d of %d" % (hist, backlog))
             r = Replica(node, replid, end - hist + 1)
             expect(r.partial, "partial resync refused: %r" % r.reply)
-            data = read_exactly(r, hist)
+            data = r.read_exactly(hist)
             r.close()
             tail = b"y" * (base + delta) + b"END"
             expect(tail in data, "the end of the batch is damaged in the backlog")
