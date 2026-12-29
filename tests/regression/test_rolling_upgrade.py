@@ -37,7 +37,7 @@ Usage: test_rolling_upgrade.py --new-server BIN \\
            [--order ct106,ct178,ct133] [--keys 20000] [--shared]
            [--drop none|all|pair] [--drop-seconds 0.3] [--idle SECONDS] [--force-full]
            [--far-delay 40] [--near-delay 0] [--write-pause 1]
-           [--conf 'SETTING VALUE']... [--max-full N] [--report-only]
+           [--conf 'SETTING VALUE']... [--restarts N] [--max-full N] [--report-only]
 Exit code 0 = pass, 1 = regression.
 """
 
@@ -204,6 +204,7 @@ def main():
     ap.add_argument("--near-delay", type=float, default=0, help="one-way ms between the other two")
     ap.add_argument("--write-pause", type=float, default=1, help="ms between the rounds of a writer")
     ap.add_argument("--conf", action="append", default=[], help="an extra config line for every node")
+    ap.add_argument("--restarts", type=int, default=1, help="restarts of a node while old versions remain")
     ap.add_argument("--max-full", type=int, help="fail if the upgrade itself needs more full copies")
     ap.add_argument("--report-only", action="store_true", help="exit 0 even if the data differs")
     args = ap.parse_args()
@@ -244,8 +245,9 @@ def main():
         else:
             for i, name in enumerate(order, 1):
                 by_name[name].server = os.path.abspath(args.new_server)
-                full += step(ring, by_name[name], "step %d, %s -> new" % (i, name), peers(name), args.drop_seconds,
-                     args.force_full)
+                for n in range(args.restarts):
+                    full += step(ring, by_name[name], "step %d, %s -> new%s" % (i, name, ", again" if n else ""),
+                                 peers(name), args.drop_seconds, args.force_full)
             extra = sum(step(ring, by_name[name], "all new, %s again" % name, peers(name), args.drop_seconds)
                         for name in order if not args.force_full)
 
