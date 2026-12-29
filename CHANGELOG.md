@@ -12,12 +12,13 @@ All notable changes to the `ixbtcom/KeyDB` fork (maintained continuation of KeyD
 - **Server abort on a full backlog without replicas:** `ASSERTION FAILED 'repl_batch_idxStart != repl_backlog_idx'` when one replication batch was exactly a multiple of the backlog size, or when `CONFIG SET repl-backlog-size` ran in the same batch as a write. The start index of the batch now moves together with its offset.
 - **First backlog offset after a resize:** a PSYNC right after `CONFIG SET repl-backlog-size` or an automatic trim could be accepted for dropped bytes and refused for the next byte.
 - **Full copies one after another (active-replica):** a node that took a full copy no longer forgets its previous ID, so replicas that return later can continue with a partial resync.
+- **Full copies during a rolling upgrade (active-replica):** a `6.3.5` or older replica that has resumed after a restart may go on asking with the previous replication ID.
 
 ### Compatibility & Packaging
 - Server version bumped to `6.3.6` (`KEYDB_VERSION_NUM 0x00060306`). RDB format and replication protocol are unchanged.
 
 ### Upgrade note
-- A `6.3.5` or older replica does not remember the new ID. After the first restart of an upgraded node it resumes with a partial resync, but its next reconnect takes one full copy. Raise `client-output-buffer-limit replica` before the upgrade.
+- A `6.3.5` or older replica does not remember the new ID. An upgraded node recognises such a replica by its address and port once it has resumed, and goes on serving it partial resyncs, so upgrading a ring node by node needs no full copy while the links stay within the backlog. Still raise `client-output-buffer-limit replica` before the upgrade.
 - A full copy under write load loses replicated writes on the node that loads it, and no setting avoids that (`PATCHES.md`, backlog item 7). `tests/regression/test_rolling_upgrade.py` shows what each upgrade step costs.
 
 ## [6.3.5] - 2026-12-27
