@@ -13,6 +13,8 @@ ring runs the new version another round of restarts must need no full copy.
 the same time. A full copy replaces or keeps a key as a whole, it never merges
 the elements. --idle N runs the same load without any restart: concurrent XADD
 to one stream from several masters loses entries by itself, this shows how many.
+--force-full makes the peers take a full copy after every link drop, whatever
+the versions: what a long outage or a kill -9 costs.
 The stream is therefore printed but does not fail the test.
 
 Full copies while old versions are still in the ring are expected (they do not
@@ -33,7 +35,7 @@ The first node is behind a slow link, as in production.
 Usage: test_rolling_upgrade.py --new-server BIN \\
            --node ct106=BIN635 --node ct178=BIN635 --node ct133=BIN634 \\
            [--order ct106,ct178,ct133] [--keys 20000] [--shared]
-           [--drop none|all|pair] [--drop-seconds 0.3] [--idle SECONDS]
+           [--drop none|all|pair] [--drop-seconds 0.3] [--idle SECONDS] [--force-full]
            [--conf 'SETTING VALUE']... [--report-only]
 Exit code 0 = pass, 1 = regression.
 """
@@ -96,10 +98,12 @@ class Ring:
     def masters_of(self, node):
         return [link.port for (n, _), link in self.links.items() if n == node.name]
 
-    def cut(self, node, peers, seconds):
+    def cut(self, node, peers, seconds, force_full):
         for (a, b), link in self.links.items():
             if node.name in (a, b) and (a in peers or b in peers):
                 link.cut(seconds)
+        if force_full:
+            node.call("debug", "change-repl-id")
         time.sleep(seconds)
 
     def counters(self):
@@ -163,7 +167,7 @@ def show(d):
     return ", ".join("%s %d full / %d partial" % (n, f, p) for n, (f, p) in d.items())
 
 
-def step(ring, node, label, peers, seconds):
+def step(ring, node, label, peers, seconds, force_full=False):
     before = ring.counters()
     t = time.time()
     node.stop()
@@ -174,7 +178,7 @@ def step(ring, node, label, peers, seconds):
     ring.refusals()
     full = sum(f for f, _ in restart.values())
     if peers:
-        ring.cut(node, peers, seconds)
+        ring.cut(node, peers, seconds, force_full)
         served = delta(after, ring.settle("link drop on " + node.name))
         print("%s: %.1f s without %s: served %s" % (label, seconds, "+".join(peers), show(served)), flush=True)
         ring.refusals()
@@ -193,6 +197,7 @@ def main():
                     help="links of the restarted node to drop after each step")
     ap.add_argument("--drop-seconds", type=float, default=0.3)
     ap.add_argument("--shared", action="store_true", help="also write keys shared by all nodes")
+    ap.add_argument("--force-full", action="store_true", help="a full copy after every link drop")
     ap.add_argument("--idle", type=float, help="no upgrade, only the load for this many seconds")
     ap.add_argument("--conf", action="append", default=[], help="an extra config line for every node")
     ap.add_argument("--report-only", action="store_true", help="exit 0 even if the data differs")
@@ -232,9 +237,10 @@ def main():
         else:
             for i, name in enumerate(order, 1):
                 by_name[name].server = os.path.abspath(args.new_server)
-                step(ring, by_name[name], "step %d, %s -> new" % (i, name), peers(name), args.drop_seconds)
+                step(ring, by_name[name], "step %d, %s -> new" % (i, name), peers(name), args.drop_seconds,
+                     args.force_full)
             extra = sum(step(ring, by_name[name], "all new, %s again" % name, peers(name), args.drop_seconds)
-                        for name in order)
+                        for name in order if not args.force_full)
 
         writers.stop()
         for n in nodes:

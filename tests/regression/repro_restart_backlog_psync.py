@@ -204,9 +204,9 @@ def rdb_history(path):
 class Replica:
     """A replica of our own: handshake, PSYNC and the raw replication stream."""
 
-    def __init__(self, node, replid="?", offset=-1):
+    def __init__(self, node, replid="?", offset=-1, port=1):
         self.c = Conn(node.port)
-        self.c.cmd("replconf", "listening-port", "1")
+        self.c.cmd("replconf", "listening-port", port)
         self.c.cmd("replconf", "capa", "eof", "capa", "psync2")
         self.reply = self.c.cmd("psync", replid, offset)
         self.partial = self.reply.startswith("CONTINUE")
@@ -360,7 +360,7 @@ def case_stale_passed(server, workdir):
     try:
         # A partial of the node itself is what created the backlog up to 6.3.5.
         # Here a replica at the saved offset does it, where the server allows it.
-        Replica(node, replid, saved + 1).close()
+        Replica(node, replid, saved + 1, port=2).close()
         i = 0
         while int(node.info()["master_repl_offset"]) <= ahead + 200:
             node.call("set", "new:%d" % i, "z" * 50)

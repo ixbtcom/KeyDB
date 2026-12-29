@@ -10,13 +10,15 @@ All notable changes to the `ixbtcom/KeyDB` fork (maintained continuation of KeyD
 - **Full resync loop after a restart (active-replica):** The replication backlog is created right after the RDB is loaded. A replica that returned before the node's own PSYNC used to get "lack of backlog" and a full resync although it asked for exactly the next byte. The loaded replid is kept as the secondary ID up to the loaded offset, so a replica that is ahead of a stale RDB is still refused.
 - **Master replication ID after `+CONTINUE <id>` (active-replica):** The new ID is remembered for later PSYNCs and saved in the RDB; the node's own secondary ID is no longer overwritten with it.
 - **Server abort on a full backlog without replicas:** `ASSERTION FAILED 'repl_batch_idxStart != repl_backlog_idx'` when one replication batch was exactly a multiple of the backlog size, or when `CONFIG SET repl-backlog-size` ran in the same batch as a write. The start index of the batch now moves together with its offset.
+- **First backlog offset after a resize:** a PSYNC right after `CONFIG SET repl-backlog-size` or an automatic trim could be accepted for dropped bytes and refused for the next byte.
+- **Full copies one after another (active-replica):** a node that took a full copy no longer forgets its previous ID, so replicas that return later can continue with a partial resync.
 
 ### Compatibility & Packaging
 - Server version bumped to `6.3.6` (`KEYDB_VERSION_NUM 0x00060306`). RDB format and replication protocol are unchanged.
 
 ### Upgrade note
 - A `6.3.5` or older replica does not remember the new ID. After the first restart of an upgraded node it resumes with a partial resync, but its next reconnect takes one full copy. Raise `client-output-buffer-limit replica` before the upgrade.
-- Full copies under write load can lose replicated writes (`PATCHES.md`, backlog item 7). `tests/regression/test_rolling_upgrade.py` shows what each upgrade step costs.
+- A full copy under write load loses replicated writes on the node that loads it, and no setting avoids that (`PATCHES.md`, backlog item 7). `tests/regression/test_rolling_upgrade.py` shows what each upgrade step costs.
 
 ## [6.3.5] - 2026-12-27
 

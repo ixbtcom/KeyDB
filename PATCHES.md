@@ -17,7 +17,7 @@ All 12 commits from `Snapchat/KeyDB` `main` (`de3c218a0..603ebb27f`, BSD-3-Claus
 
 ## Included Stability, Active-Replica, and Security Patches
 
-Rows 1-20 were released in `6.3.5`, rows 21-22 are new in `6.3.6`.
+Rows 1-20 were released in `6.3.5`, rows 21-24 are new in `6.3.6`.
 
 | # | Area | Summary | CVE / Upstream Issue | Source & Reference Commit | License | Verification / Test |
 |---|---|---|---|---|---|---|
@@ -43,6 +43,8 @@ Rows 1-20 were released in `6.3.5`, rows 21-22 are new in `6.3.6`.
 | 20 | Replication / Concurrency | Prevent `writeToClient()` infinite spin holding `repl_backlog_lock` when pending replica bytes equal exact `repl_backlog_size`, handle full ring in `resizeReplicationBacklog()`, and guard `repl_lowest_off >= 0` in `trimReplicationBacklog()` | — | Original `ixbtcom/KeyDB` fix | BSD-3-Clause | `tests/unit/pendingquerybuf.tcl`, `tests/regression/repro_repl_backlog_full_ring.py` |
 | 21 | Replication / Active-Replica | Create the replication backlog right after the RDB is loaded; keep the loaded replid as the secondary ID valid up to `repl-offset + 1` and start a new primary ID; remember the new ID of a master after `+CONTINUE <id>` (cached master and `repl-masters` in the RDB) instead of overwriting our own secondary ID | — | Original `ixbtcom/KeyDB` fix, the same scheme Redis uses for a restarted master | BSD-3-Clause | `tests/regression/repro_restart_backlog_psync.py --ring` |
 | 22 | Replication | Move `repl_batch_idxStart` together with `repl_batch_offStart`: when `feedReplicationBacklog()` drops an overflowed batch with no online replica, and in both branches of `resizeReplicationBacklog()`. Without it the server aborts on `repl_batch_idxStart != repl_backlog_idx` when a batch is exactly `k * repl_backlog_size` bytes, or after `CONFIG SET repl-backlog-size` in the same batch as a write | — | Original `ixbtcom/KeyDB` fix | BSD-3-Clause | `tests/regression/repro_backlog_batch_index.py`, `tests/integration/replication-psync-multimaster.tcl` |
+| 23 | Replication | Set `repl_backlog_off` in `resizeReplicationBacklog()` when only the unsent bytes are kept: until the next write a PSYNC for a dropped offset was accepted and one for the next byte was refused | — | Original `ixbtcom/KeyDB` fix | BSD-3-Clause | `tests/regression/repro_backlog_batch_index.py` (`offset-*`) |
+| 24 | Replication / Active-Replica | Keep the secondary ID of an active replica over a full copy from a master, so that a replica that has not returned yet can still continue; the ID ends at the first loaded key that no replica is there to receive | — | Original `ixbtcom/KeyDB` fix | BSD-3-Clause | `tests/regression/repro_restart_backlog_psync.py` (`full-copy*`) |
 
 ## Evaluated and Excluded / Deferred Candidates
 
@@ -67,8 +69,13 @@ Tracked candidates and upstream defects intentionally kept out of `6.3.6` scope.
 4. **jemalloc active defrag stagnation (`SEObserver/KeyDB@5013dae55b`):** Evaluate and test under `activedefrag yes` workloads.
 5. **Keys loaded while no replica is attached (`replicationNotifyLoadedKey()`, `src/replication.cpp`):** the function returns early when the replica list is empty, although the backlog exists and the replication ID stays the same. A replica that was away while the node took a full copy from its master reconnects with a partial resync and never learns about those keys (reproduced on `6.3.5`). In a full mesh the replica gets them from that master directly.
 6. **Re-broadcast of identical keys after a full resync (`dbMerge()`, `src/db.cpp`):** keys with an equal MVCC timestamp count as merged and are sent to all replicas again.
-7. **Replicated writes are lost around a full copy in a multi-master ring (`processCommand()`, `src/server.cpp`; `replicaReplayCommand()`, `src/replication.cpp`):** keys and stream entries alike, on single nodes, silently. Same behaviour in `6.3.4` and `6.3.5`. Two causes:
-   - A node that loads the RDB of one master answers `-LOADING` to the writes of its other master (`Command didn't execute` in the log). The offset still moves on, so they are never asked for again.
-   - `RREPLAY` drops a write whose MVCC timestamp is older than the newest one seen from the same origin. A peer that has just loaded a full copy forwards only the writes after it. If they overtake the direct link, the older writes from the direct link are dropped.
+7. **A full copy loses writes in a multi-master ring:** keys and elements alike, on the node that loads the copy, silently. Same behaviour in `6.3.4` and `6.3.5`. Three causes:
+   - `dbMerge()` (`src/db.cpp`) keeps the newer version of a key as a whole and never merges the elements. If the loading node has a newer version of a list, hash or zset that other nodes write too, everything the master added while the link was down is lost.
+   - The node answers `-LOADING` to the writes of its other master (`Command didn't execute` in the log). The offset still moves on, so they are never asked for again.
+   - `RREPLAY` drops a write older than the newest one seen from the same origin. A peer that has just loaded a copy forwards only later writes; if they overtake the direct link, the older ones are dropped.
 
-   `allow-write-during-load yes` together with `multi-master-no-forward yes` on every node avoids both in a full mesh; one of them is not enough. Side effects: clients can write during a load, `alsoPropagate()` sends nothing while loading (`SPOP` with a count, module commands), and a node no longer relays writes for a peer whose direct link is down. Measured by `tests/regression/test_rolling_upgrade.py`.
+   No setting avoids it. `allow-write-during-load yes` together with `multi-master-no-forward yes` saves keys that only one node writes, but makes the loss in shared keys several times larger, because no peer relays the missed writes any more. Not reading the other master during the load does not help either: the elements are lost in the merge, not in the load window. What helps is not needing a full copy. Measured by `tests/regression/test_rolling_upgrade.py --shared`.
+8. **Concurrent `XADD *` to one stream on several nodes loses entries without any restart:** the other nodes reject an entry whose ID is below their last one. On a healthy ring under test load every node lacked a third to a half of the entries (`test_rolling_upgrade.py --shared --idle 20`). Write a stream on one node only.
+9. **Duplicate list elements after a restart or a link drop:** `RPUSH` can be applied twice on a node, tens of elements per run, none with `multi-master-no-forward yes` and none without restarts. Probably the per-origin timestamps that filter repeated writes are not kept over a restart; not investigated. Counters (`INCR`) would be affected the same way.
+10. **A replica that attaches in the middle of a batch** is not counted in `repl_lowest_off` until the next flush, so a backlog resize in that window could drop bytes it still needs. Plausible from the code, not reproduced.
+11. **`REPLICAOF REMOVE` on an active replica** overwrites the secondary ID, so replicas that still use it need a full copy.
