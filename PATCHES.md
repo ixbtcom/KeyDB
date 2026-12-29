@@ -1,4 +1,4 @@
-# KeyDB 6.3.5 Patch Inventory & License Provenance
+# KeyDB 6.3.6 Patch Inventory & License Provenance
 
 This fork (`ixbtcom/KeyDB`) is based on [`Snapchat/KeyDB`](https://github.com/Snapchat/KeyDB) `main` (`603ebb27f`, which includes tag `v6.3.4` plus the 12 post-release upstream commits merged through April 2024).
 
@@ -15,7 +15,9 @@ All 12 commits from `Snapchat/KeyDB` `main` (`de3c218a0..603ebb27f`, BSD-3-Claus
 - `10c63d743`, `ae130d1a7`, `d67c65867`, `0731a0509` — Optional `USE_SYSTEM_*` build flags (`concurrentqueue`, `jemalloc`, `rocksdb`, `hiredis`).
 - `2cb5d7107`, `2abe7086a`, `5e643e9a9` — Rocky Linux 9 RPM script and README typo fixes.
 
-## Included Stability, Active-Replica, and Security Patches in `6.3.5`
+## Included Stability, Active-Replica, and Security Patches
+
+Rows 1-20 were released in `6.3.5`, rows 21-22 are new in `6.3.6`.
 
 | # | Area | Summary | CVE / Upstream Issue | Source & Reference Commit | License | Verification / Test |
 |---|---|---|---|---|---|---|
@@ -55,9 +57,9 @@ All 12 commits from `Snapchat/KeyDB` `main` (`de3c218a0..603ebb27f`, BSD-3-Claus
 | `prevent jemalloc active defrag stagnation` | `SEObserver/KeyDB@5013dae55b` | **Deferred** | Valid heuristic improvement for vendored jemalloc 5.2.1, deferred because `activedefrag` is disabled by default. |
 | Lua metatable / `lua-enable-insecure-api` hardening (CVE-2025-46818) | `valkey-io/valkey@f72706626` (`script_lua.c`) | **Deferred** | Changes default Lua API surface (`getfenv`/`setfenv`/`newproxy`); evaluate separately for compatibility with existing user scripts. |
 
-## Backlog for 6.3.6
+## Backlog after 6.3.6
 
-Tracked candidates and upstream defects intentionally kept out of `6.3.5` scope:
+Tracked candidates and upstream defects intentionally kept out of `6.3.6` scope. Items 5 and 6 belong together as one separate task:
 
 1. **`updateReplBacklogSize()` dynamic-backlog overwrite (`src/config.cpp:2581`):** `g_pserver->repl_backlog_size = prev;` resets a dynamically expanded `repl_backlog_size` back to the prior `repl_backlog_config_size` right before calling `resizeReplicationBacklog()`, which can trigger a `serverAssert(g_pserver->repl_backlog_histlen == cbActiveBacklog)` crash if `CONFIG SET repl-backlog-size` is executed while the backlog is temporarily grown past its configured size.
 2. **Cluster Bus hardening (`CVE-2026-136156`):** Clean BSD-3 port from Valkey (`e47ceb7acfd9`, `b5338882d16f`, `1671cf9bbedf`) for deployments using Redis Cluster mode.
