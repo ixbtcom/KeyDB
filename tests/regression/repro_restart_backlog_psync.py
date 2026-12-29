@@ -497,7 +497,8 @@ class Writers:
             try:
                 conn = conn or Conn(node.port, timeout=5)
                 self.acked[node.name].append(conn.cmd("xadd", "s:" + node.name, "*", "n", i))
-                conn.cmd("set", "k:%s:%d" % (node.name, i % 500), "v%d" % i * 20, "ex", 3600)
+                # Never written again: an overwrite would hide a lost SET.
+                conn.cmd("set", "k:%s:%d" % (node.name, i), "v%d" % i * 20, "ex", 3600)
                 i += 1
                 time.sleep(0.001)
             except (OSError, RuntimeError):
@@ -564,6 +565,9 @@ def ring(servers, workdir, rounds, expect_full):
                     failures.append((rnd + 1, n.name, full))
         writers.stop()
         differs = check_streams(nodes, writers.acked)
+        sizes = [n.call("dbsize") for n in nodes]
+        if len(set(sizes)) != 1:
+            differs.append("the number of keys differs: %s" % sizes)
         expect(not differs, "; ".join(differs))
         for n in nodes:
             text = open(n.log, errors="replace").read()

@@ -12,18 +12,22 @@ copy at all.
 Full copies while old versions are still in the ring are expected (they do not
 remember the new replication ID of an upgraded master) and are only reported.
 
-A node that loads a full copy rejects the writes its other master sends at that
-moment ("-LOADING ... Command didn't execute") and never asks for them again, so
-a full copy of a large data set under write load loses entries. That is so in
-every version; --conf 'allow-write-during-load yes' avoids it. --report-only
-prints the differences of a run without that setting instead of failing.
+A full copy under write load loses replicated writes, keys and stream entries
+alike, in every version (PATCHES.md, backlog item 7):
+  - a loading node rejects what its other master sends at that moment
+    ("-LOADING ... Command didn't execute") and never asks for it again;
+  - a node drops every write older than the newest one it has seen from the same
+    origin, and a peer that has just loaded a copy forwards only newer ones.
+These two settings on every node avoid both; one of them is not enough:
+  --conf 'allow-write-during-load yes' --conf 'multi-master-no-forward yes'
+--report-only prints the differences of a run without them instead of failing.
 
 The first node is behind a slow link, as in production.
 
 Usage: test_rolling_upgrade.py --new-server BIN \\
            --node ct106=BIN635 --node ct178=BIN635 --node ct133=BIN634 \\
            [--order ct106,ct178,ct133] [--keys 20000] [--no-blip]
-           [--conf 'allow-write-during-load yes'] [--report-only]
+           [--conf 'SETTING VALUE']... [--report-only]
 Exit code 0 = pass, 1 = regression.
 """
 
@@ -214,6 +218,8 @@ def main():
         diff = {k for d in data[1:] for k in d.keys() | data[0].keys() if d.get(k) != data[0].get(k)}
         print("keys: %s on the nodes, %d differ" % ([len(d) for d in data], len(diff)))
         if diff:
+            print("  missing: " + ", ".join("%s %d" % (n.name, sum(k not in d for k in diff))
+                                            for n, d in zip(nodes, data)))
             failures.append("%d values differ: %s" % (len(diff), sorted(diff)[:5]))
         expect(all(data[0].get(b"seed:%d" % i) == b"%d:" % i + value for i in range(args.keys)),
                "a loaded key is lost or damaged")
