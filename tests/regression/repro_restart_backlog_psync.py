@@ -20,6 +20,10 @@ own partial resync first.
                 of the replica: partial would silently skip data, refuse
   behind        the replica is behind the RDB, history is gone: refuse
   foreign-id    unknown replication ID: refuse
+  old-id-again  a replica that ignores the new ID (6.3.5 and older) comes back with
+                the old one after it has followed the new history: partial.
+                Another address with the same request, or the same replica when
+                it was refused first (ahead of a stale RDB): refuse
   full-copy     the node has loaded a full copy from its own master before the
                 replica returns: the old ID must still work, and the loaded
                 keys must come in the stream
@@ -394,6 +398,36 @@ def case_foreign_id(server, workdir):
         node.stop()
 
 
+def case_old_id_again(server, workdir):
+    node, replid, offset = restarted(server, workdir, "oldid")
+    try:
+        r = Replica(node, replid, offset + 1, port=5)
+        expect(r.partial, "PSYNC got %r" % r.reply)
+        node.call("set", "k1", "FIRSTPART")
+        expect(r.read_until(b"FIRSTPART"), "no stream")
+        r.close()
+        node.call("set", "k2", "SECONDPART")
+        other = Replica(node, replid, r.offset + 1, port=6)
+        expect(not other.partial, "a replica that never continued was accepted past the old ID")
+        other.close()
+        again = Replica(node, replid, r.offset + 1, port=5)
+        expect(again.partial, "the old ID %s at %d got %r" % (replid, r.offset + 1, again.reply))
+        expect(again.read_until(b"SECONDPART"), "no stream after the reconnect")
+        again.close()
+    finally:
+        node.stop()
+    node, replid, ahead, _ = stale(server, workdir, "oldidstale")
+    try:
+        for i in range(60):
+            node.call("set", "new:%d" % i, "z" * 50)
+        for _ in range(2):
+            r = Replica(node, replid, ahead + 1, port=7)
+            expect(not r.partial, "a replica ahead of the RDB was accepted")
+            r.close()
+    finally:
+        node.stop()
+
+
 def after_full_copy(server, workdir, name, with_replica):
     """The restarted node takes a full copy, then a replica returns with the old ID."""
     port = free_port()
@@ -450,6 +484,7 @@ CASES = {
     "stale-passed": case_stale_passed,
     "behind": case_behind,
     "foreign-id": case_foreign_id,
+    "old-id-again": case_old_id_again,
     "full-copy": case_full_copy,
     "full-copy-alone": case_full_copy_alone,
 }

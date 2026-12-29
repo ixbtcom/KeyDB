@@ -36,7 +36,7 @@ Usage: test_rolling_upgrade.py --new-server BIN \\
            --node ct106=BIN635 --node ct178=BIN635 --node ct133=BIN634 \\
            [--order ct106,ct178,ct133] [--keys 20000] [--shared]
            [--drop none|all|pair] [--drop-seconds 0.3] [--idle SECONDS] [--force-full]
-           [--conf 'SETTING VALUE']... [--report-only]
+           [--conf 'SETTING VALUE']... [--max-full N] [--report-only]
 Exit code 0 = pass, 1 = regression.
 """
 
@@ -200,6 +200,7 @@ def main():
     ap.add_argument("--force-full", action="store_true", help="a full copy after every link drop")
     ap.add_argument("--idle", type=float, help="no upgrade, only the load for this many seconds")
     ap.add_argument("--conf", action="append", default=[], help="an extra config line for every node")
+    ap.add_argument("--max-full", type=int, help="fail if the upgrade itself needs more full copies")
     ap.add_argument("--report-only", action="store_true", help="exit 0 even if the data differs")
     args = ap.parse_args()
 
@@ -231,13 +232,13 @@ def main():
             others = order[order.index(name) + 1:] + order[:order.index(name)]
             return {"none": [], "all": others, "pair": others[:1]}[args.drop]
 
-        extra = 0
+        extra = full = 0
         if args.idle:
             time.sleep(args.idle)
         else:
             for i, name in enumerate(order, 1):
                 by_name[name].server = os.path.abspath(args.new_server)
-                step(ring, by_name[name], "step %d, %s -> new" % (i, name), peers(name), args.drop_seconds,
+                full += step(ring, by_name[name], "step %d, %s -> new" % (i, name), peers(name), args.drop_seconds,
                      args.force_full)
             extra = sum(step(ring, by_name[name], "all new, %s again" % name, peers(name), args.drop_seconds)
                         for name in order if not args.force_full)
@@ -267,6 +268,8 @@ def main():
             expect("ASSERTION FAILED" not in text, n.name + ": ASSERTION FAILED")
             expect("output buffer" not in text, n.name + ": a replica was dropped by the buffer limit")
         expect(extra == 0, "%d full copies although every node runs the new version" % extra)
+        expect(args.max_full is None or full <= args.max_full,
+               "%d full copies during the upgrade, %s allowed" % (full, args.max_full))
         expect(args.report_only or not failures, "; ".join(failures))
         print("RESULT: " + ("DATA DIFFERS (report only)" if failures else "PASS"))
         return 0

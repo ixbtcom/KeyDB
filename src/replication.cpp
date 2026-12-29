@@ -46,6 +46,7 @@
 #include <uuid/uuid.h>
 #include <chrono>
 #include <unordered_map>
+#include <set>
 #include <string>
 #include <sys/mman.h>
 
@@ -88,6 +89,14 @@ char *replicationGetSlaveName(client *c) {
     }
     return buf;
 }
+
+/* Replicas (ip:listening-port) that have already continued with our secondary ID
+ * at an offset where it is valid. KeyDB up to 6.3.5 ignores the new ID in
+ * "+CONTINUE <id>": such a replica follows our new history but goes on asking
+ * with the old ID, also after its own restart. Everything it asks for later
+ * belongs to the history we sent, so the offset limit does not apply to it. A
+ * replica that is ahead of the RDB we loaded is refused first and never gets here. */
+static std::set<std::string> g_setContinuedReplicas;
 
 static bool FSameUuidNoNil(const unsigned char *a, const unsigned char *b)
 {
@@ -904,6 +913,7 @@ int masterTryPartialResynchronization(client *c) {
     char *master_replid = (char*)ptrFromObj(c->argv[1]);
     char buf[128];
     int buflen;
+    bool fById2 = false;
 
     /* Parse the replication offset asked by the replica. Go to full sync
      * on parse error: this should never happen but we try to handle
@@ -917,9 +927,13 @@ int masterTryPartialResynchronization(client *c) {
      *
      * Note that there are two potentially valid replication IDs: the ID1
      * and the ID2. The ID2 however is only valid up to a specific offset. */
+    fById2 = strcasecmp(master_replid, g_pserver->replid) &&
+        !strcasecmp(master_replid, g_pserver->replid2) &&
+        g_pserver->second_replid_offset != -1;
     if (strcasecmp(master_replid, g_pserver->replid) &&
-        (strcasecmp(master_replid, g_pserver->replid2) ||
-         psync_offset > g_pserver->second_replid_offset))
+        (!fById2 ||
+         (psync_offset > g_pserver->second_replid_offset &&
+          !(c->slave_listening_port && g_setContinuedReplicas.count(replicationGetSlaveName(c))))))
     {
         /* Replid "?" is used by slaves that want to force a full resync. */
         if (master_replid[0] != '?') {
@@ -955,6 +969,9 @@ int masterTryPartialResynchronization(client *c) {
         }
         goto need_full_resync;
     }
+
+    if (fById2 && g_pserver->fActiveReplica && c->slave_listening_port)
+        g_setContinuedReplicas.insert(replicationGetSlaveName(c));
 
     /* If we reached this point, we are able to perform a partial resync:
      * 1) Set client state to make it a replica.
@@ -2284,6 +2301,7 @@ void clearReplicationId2(void) {
     memset(g_pserver->replid2,'0',sizeof(g_pserver->replid));
     g_pserver->replid2[CONFIG_RUN_ID_SIZE] = '\0';
     g_pserver->second_replid_offset = -1;
+    g_setContinuedReplicas.clear();
 }
 
 /* Use the current replication ID / offset as secondary replication
@@ -2293,6 +2311,7 @@ void clearReplicationId2(void) {
  * replication ID. */
 void shiftReplicationId(void) {
     memcpy(g_pserver->replid2,g_pserver->replid,sizeof(g_pserver->replid));
+    g_setContinuedReplicas.clear();
     /* We set the second replid offset to the master offset + 1, since
      * the replica will ask for the first byte it has not yet received, so
      * we need to add one to the offset: for example if, as a replica, we are
