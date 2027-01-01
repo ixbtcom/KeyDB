@@ -17,8 +17,9 @@ to one stream from several masters loses entries by itself, this shows how many.
 the versions: what a long outage or a kill -9 costs.
 The stream is therefore printed but does not fail the test.
 
-Full copies while old versions are still in the ring are expected (they do not
-remember the new replication ID of an upgraded master) and are only reported.
+Full copies during a rolling upgrade from 6.3.6 or newer must be zero (6.3.6+
+remembers the new replication ID from +CONTINUE <id>). The transitional
+6.3.5 -> 6.3.6 empty full-resync workaround was removed after 6.3.6.
 
 A full copy under write load loses replicated writes, keys and stream entries
 alike, in every version (PATCHES.md, backlog item 7):
@@ -33,7 +34,7 @@ These two settings on every node avoid both; one of them is not enough:
 The first node is behind a slow link, as in production.
 
 Usage: test_rolling_upgrade.py --new-server BIN \\
-           --node ct106=BIN635 --node ct178=BIN635 --node ct133=BIN634 \\
+           --node node1=BIN636 --node node2=BIN636 --node node3=BIN636 \\
            [--order ct106,ct178,ct133] [--keys 20000] [--shared]
            [--drop none|all|pair] [--drop-seconds 0.3] [--idle SECONDS] [--force-full]
            [--far-delay 40] [--near-delay 0] [--write-pause 1]
