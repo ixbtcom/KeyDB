@@ -34,6 +34,7 @@ jobs:
           python3 tests/regression/repro_expires.py --server ./src/keydb-server
           python3 tests/regression/repro_timeout_table_uaf.py --server ./src/keydb-server
           python3 tests/regression/test_net_security.py --server ./src/keydb-server
+          python3 tests/regression/repro_xreadgroup_block.py --server ./src/keydb-server
 
       - name: Generate TLS test certificates and run TLS tests
         run: |
