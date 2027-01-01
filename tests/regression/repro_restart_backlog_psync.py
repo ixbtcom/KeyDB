@@ -745,6 +745,7 @@ class Writers:
         self.pause = pause
         self.stopped = threading.Event()
         self.acked = {n.name: [] for n in nodes}
+        self.counted = {n.name: 0 for n in nodes}
         self.shared = {k: set() for k in SHARED} if shared else None
         self.threads = [threading.Thread(target=self.run, args=(n,), daemon=True) for n in nodes]
 
@@ -768,6 +769,8 @@ class Writers:
                 self.acked[node.name].append(conn.cmd("xadd", "s:" + node.name, "*", "n", i))
                 # Never written again: an overwrite would hide a lost SET.
                 conn.cmd("set", "k:%s:%d" % (node.name, i), "v%d" % i * 20, "ex", 3600)
+                conn.cmd("incr", "count:" + node.name)
+                self.counted[node.name] += 1
                 i += 1
                 if self.shared is not None:
                     item = "%s:%d" % (node.name, i)

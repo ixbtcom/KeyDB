@@ -37,7 +37,7 @@ Usage: test_rolling_upgrade.py --new-server BIN \\
            [--order ct106,ct178,ct133] [--keys 20000] [--shared]
            [--drop none|all|pair] [--drop-seconds 0.3] [--idle SECONDS] [--force-full]
            [--far-delay 40] [--near-delay 0] [--write-pause 1]
-           [--conf 'SETTING VALUE']... [--pause] [--restarts N] [--max-full N] [--report-only]
+           [--conf 'SETTING VALUE']... [--pause] [--restarts N] [--max-full N] [--no-duplicates] [--report-only]
 Exit code 0 = pass, 1 = regression.
 """
 
@@ -85,7 +85,7 @@ def all_keys(node):
 
 
 def strings(node):
-    keys = [k for k in all_keys(node) if not k.startswith((b"s:", b"shared:"))]
+    keys = [k for k in all_keys(node) if not k.startswith((b"s:", b"shared:", b"count:"))]
     return dict(zip(keys, pipeline(node, [(b"get", k) for k in keys])))
 
 
@@ -211,6 +211,7 @@ def main():
     ap.add_argument("--pause", action="store_true", help="CLIENT PAUSE ALL half a second before every stop")
     ap.add_argument("--restarts", type=int, default=1, help="restarts of a node while old versions remain")
     ap.add_argument("--max-full", type=int, help="fail if the upgrade itself needs more full copies")
+    ap.add_argument("--no-duplicates", action="store_true", help="fail if a write was applied twice")
     ap.add_argument("--report-only", action="store_true", help="exit 0 even if the data differs")
     args = ap.parse_args()
 
@@ -268,6 +269,14 @@ def main():
             for key, lost in check_shared(nodes, writers.shared).items():
                 if key != "shared:stream":  # loses entries without any full copy
                     failures += ["%s: %s lacks %d" % (key, n, len(v)) for n, v in lost.items() if v]
+        for n in nodes:
+            # every counter has one writer, so more than it confirmed means applied twice
+            extra_incr = {name: int(n.call("get", "count:" + name)) - acked
+                          for name, acked in writers.counted.items()}
+            print("INCR on %s, applied minus confirmed: %s" % (
+                n.name, ", ".join("%s %+d" % e for e in extra_incr.items())))
+            if args.no_duplicates and any(extra_incr.values()):
+                failures.append("%s: INCR %s" % (n.name, extra_incr))
         data = [strings(n) for n in nodes]
         diff = {k for d in data[1:] for k in d.keys() | data[0].keys() if d.get(k) != data[0].get(k)}
         print("keys: %s on the nodes, %d differ" % ([len(d) for d in data], len(diff)))
