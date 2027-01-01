@@ -7110,7 +7110,6 @@ void loadDataFromDisk(void) {
                 if (g_pserver->fActiveReplica && g_pserver->repl_backlog == NULL) {
                     shiftReplicationId();
                     runAndPropogateToReplicas(createReplicationBacklog);
-                    g_pserver->startup_load_end = time(NULL);
                 }
             }
             updateActiveReplicaMastersFromRsi(&rsi);
