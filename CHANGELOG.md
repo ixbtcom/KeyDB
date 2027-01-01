@@ -4,6 +4,20 @@ All notable changes to the `ixbtcom/KeyDB` fork (maintained continuation of KeyD
 
 > **Disclaimer:** `ixbtcom/KeyDB` is an independent community-maintained fork based on `Snapchat/KeyDB` `v6.3.4` (`main` `603ebb27f`). It is **not** an official Snap Inc. / Snapchat release.
 
+## [6.3.7] - 2027-01-01
+
+### Fixed
+- **Blocked `XREADGROUP` replication in active-replica mode (MR !3, `PATCHES.md` row 26):** Deferred `handleClientsBlockedOnKeys()` in `processCommand()` until `FInReplicaReplay()` is false (after `replicaReplayCommand()` forwards `RREPLAY` and pops `s_pstate`). Blocked `XREADGROUP ... BLOCK` readers woken by a replicated `XADD` now propagate `XCLAIM ... LASTID` (both PEL entries and `last-delivered-id`) strictly after the `XADD`, and `streamPropagateGroupID()` / `streamPropagateConsumerCreation()` return early under `FInReplicaReplay()` to avoid `XGROUP SETID` echo loops on missing entries. Also orders NOACK `XGROUP CREATECONSUMER`/`SETID` and `BLPOP`/`BZPOPMIN` pops strictly after the origin `RREPLAY` write.
+- **Duplicate writes after an active-replica restart (MR !5, `PATCHES.md` row 27):** Persists per-origin MVCC replay marks (up to `MAX_MARKS=64`, including the node's own UUID and current MVCC timestamp) in the RDB AUX field `repl-replay-marks` when `fActiveReplica` is enabled. On startup, `repl-replay-marks` is loaded only when `!(rdbflags & RDBFLAGS_REPLICATION)` so a full copy from another master never overwrites local origin marks. Older KeyDB versions ignore the unknown AUX field.
+
+### Removed
+- **Transitional `6.3.5 -> 6.3.6` empty full-resync workaround (MR !4, former `PATCHES.md` row 25):** Removed the `CONFIG GET repl-diskless-load` handshake and empty `+FULLRESYNC` path that existed only for replicas up to `6.3.5` ignoring the new replication ID in `+CONTINUE <id>`. The core `6.3.6` partial-resync-after-restart changes (`repl-masters`, `replid2`, backlog created right after RDB load) remain intact.
+
+### Compatibility & Packaging
+- Server version bumped to `6.3.7` (`KEYDB_VERSION_NUM 0x00060307`).
+- Adds optional RDB AUX field `repl-replay-marks` (ignored by older KeyDB versions for mixed-version rings and rollback).
+- Direct rolling upgrades without full copies require `6.3.6` or newer on peers (the `6.3.5 -> 6.3.6` transitional workaround has been removed).
+
 ## [6.3.6] - 2026-12-29
 
 ### Fixed

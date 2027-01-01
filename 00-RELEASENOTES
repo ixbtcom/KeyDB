@@ -1,11 +1,16 @@
 ================================================================================
-KeyDB 6.3.6 (ixbtcom/KeyDB fork)  Unreleased
+KeyDB 6.3.7 (ixbtcom/KeyDB fork)  Released 2027-01-01
 ================================================================================
 
 NOTE: This is an independent community-maintained fork of Snapchat/KeyDB 6.3.x,
 not an official Snap Inc. / Snapchat release.
 
-6.3.6 upgrade urgency: HIGH for active-replica deployments. Fixes the full resync
+6.3.7 upgrade urgency: HIGH for active-replica deployments. Propagates blocked
+XREADGROUP updates after replica replay, persists per-origin replay marks across
+restarts (RDB AUX repl-replay-marks), and removes the transitional 6.3.5 -> 6.3.6
+empty full-resync workaround.
+
+6.3.6 (2026-12-29) upgrade urgency: HIGH for active-replica deployments. Fixes the full resync
 loop after a node restart and a server abort on a full replication backlog.
 
 6.3.5 (2026-12-27) upgrade urgency: CRITICAL / SECURITY. Fixes deterministic deadlocks (#928, #924,

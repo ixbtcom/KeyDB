@@ -1,4 +1,4 @@
-# KeyDB 6.3.6 Patch Inventory & License Provenance
+# KeyDB 6.3.7 Patch Inventory & License Provenance
 
 This fork (`ixbtcom/KeyDB`) is based on [`Snapchat/KeyDB`](https://github.com/Snapchat/KeyDB) `main` (`603ebb27f`, which includes tag `v6.3.4` plus the 12 post-release upstream commits merged through April 2024).
 
@@ -17,7 +17,7 @@ All 12 commits from `Snapchat/KeyDB` `main` (`de3c218a0..603ebb27f`, BSD-3-Claus
 
 ## Included Stability, Active-Replica, and Security Patches
 
-Rows 1-20 were released in `6.3.5`, rows 21-24 in `6.3.6`, row 26 is new after `6.3.6`. Row 25 (the transitional `6.3.5 -> 6.3.6` empty full-resync workaround for older replicas that ignored the new ID in `+CONTINUE <id>`) was removed after `6.3.6` once all nodes moved to `6.3.6+`.
+Rows 1-20 were released in `6.3.5`, rows 21-24 in `6.3.6`, and rows 26-27 in `6.3.7`. Row 25 (the transitional `6.3.5 -> 6.3.6` empty full-resync workaround for older replicas that ignored the new ID in `+CONTINUE <id>`) was removed in `6.3.7` (MR `!4`, `debb680d2`) once all nodes moved to `6.3.6+`; row 26 keeps its number to preserve references from MR `!3` (`19103cc3b`).
 
 | # | Area | Summary | CVE / Upstream Issue | Source & Reference Commit | License | Verification / Test |
 |---|---|---|---|---|---|---|
@@ -46,6 +46,7 @@ Rows 1-20 were released in `6.3.5`, rows 21-24 in `6.3.6`, row 26 is new after `
 | 23 | Replication | Set `repl_backlog_off` in `resizeReplicationBacklog()` when only the unsent bytes are kept: until the next write a PSYNC for a dropped offset was accepted and one for the next byte was refused | — | Original `ixbtcom/KeyDB` fix | BSD-3-Clause | `tests/regression/repro_backlog_batch_index.py` (`offset-*`) |
 | 24 | Replication / Active-Replica | Keep the secondary ID of an active replica over a full copy from a master, so that a replica that has not returned yet can still continue; the ID ends at the first loaded key that no replica is there to receive | — | Original `ixbtcom/KeyDB` fix | BSD-3-Clause | `tests/regression/repro_restart_backlog_psync.py` (`full-copy*`) |
 | 26 | Streams / Active-Replica | Defer `handleClientsBlockedOnKeys()` in `processCommand()` until `FInReplicaReplay()` is false (after `replicaReplayCommand()` forwards `RREPLAY` and pops `s_pstate`) so blocked `XREADGROUP ... BLOCK` readers woken by a replicated `XADD` propagate `XCLAIM ... LASTID` (both PEL and `last-delivered-id`) in order after the `XADD`, and guard `streamPropagateGroupID()` and `streamPropagateConsumerCreation()` with `if (FInReplicaReplay()) return;` to prevent `XGROUP SETID` echo loops on replayed `XCLAIM ... LASTID` for missing entries | Related to [Snapchat/KeyDB#238](https://github.com/Snapchat/KeyDB/issues/238) | Original `ixbtcom/KeyDB` fix | BSD-3-Clause | `tests/regression/repro_xreadgroup_block.py` |
+| 27 | Replication / Active-Replica | Persist per-origin MVCC replay marks (up to `MAX_MARKS=64`, including the node's own UUID and current MVCC timestamp) in the RDB AUX field `repl-replay-marks` when `fActiveReplica` is enabled; load them on startup only when `!(rdbflags & RDBFLAGS_REPLICATION)` so a full copy from another master never overwrites local marks (older KeyDB versions ignore the unknown AUX field) | — | Original `ixbtcom/KeyDB` fix (MR `!5`, `96787555d`) | BSD-3-Clause | `tests/regression/repro_restart_duplicates.py`, `tests/regression/repro_restart_backlog_psync.py`, `tests/regression/test_rolling_upgrade.py --no-duplicates` |
 
 ## Evaluated and Excluded / Deferred Candidates
 
@@ -60,9 +61,9 @@ Rows 1-20 were released in `6.3.5`, rows 21-24 in `6.3.6`, row 26 is new after `
 | `prevent jemalloc active defrag stagnation` | `SEObserver/KeyDB@5013dae55b` | **Deferred** | Valid heuristic improvement for vendored jemalloc 5.2.1, deferred because `activedefrag` is disabled by default. |
 | Lua metatable / `lua-enable-insecure-api` hardening (CVE-2025-46818) | `valkey-io/valkey@f72706626` (`script_lua.c`) | **Deferred** | Changes default Lua API surface (`getfenv`/`setfenv`/`newproxy`); evaluate separately for compatibility with existing user scripts. |
 
-## Backlog after 6.3.6
+## Backlog after 6.3.7
 
-Tracked candidates and upstream defects intentionally kept out of `6.3.6` scope. Items 5 and 6 belong together as one separate task:
+Tracked candidates and upstream defects intentionally kept out of `6.3.7` scope. Items 5 and 6 belong together as one separate task:
 
 1. **`updateReplBacklogSize()` dynamic-backlog overwrite (`src/config.cpp:2581`):** `g_pserver->repl_backlog_size = prev;` resets a dynamically expanded `repl_backlog_size` back to the prior `repl_backlog_config_size` right before calling `resizeReplicationBacklog()`, which can trigger a `serverAssert(g_pserver->repl_backlog_histlen == cbActiveBacklog)` crash if `CONFIG SET repl-backlog-size` is executed while the backlog is temporarily grown past its configured size.
 2. **Cluster Bus hardening (`CVE-2026-136156`):** Clean BSD-3 port from Valkey (`e47ceb7acfd9`, `b5338882d16f`, `1671cf9bbedf`) for deployments using Redis Cluster mode.
@@ -78,7 +79,7 @@ Tracked candidates and upstream defects intentionally kept out of `6.3.6` scope.
 
    No setting avoids it. `allow-write-during-load yes` together with `multi-master-no-forward yes` saves keys that only one node writes, but makes the loss in shared keys several times larger, because no peer relays the missed writes any more. Not reading the other master during the load does not help either: the elements are lost in the merge, not in the load window. What helps is not needing a full copy. Measured by `tests/regression/test_rolling_upgrade.py --shared`.
 8. **Concurrent `XADD *` to one stream on several nodes loses entries without any restart:** the other nodes reject an entry whose ID is below their last one. On a healthy ring under test load every node lacked a third to a half of the entries (`test_rolling_upgrade.py --shared --idle 20`). Write a stream on one node only. Seen in production as well, without restarts and with a write rate of only a few entries per minute: single entries of two streams were missing on different nodes, several times within three hours.
-9. **Writes applied twice after a restart (`INCR`, `RPUSH`, `LPOP`):** a write reaches a node directly and through every other node, and `replicaReplayCommand()` drops the second copy by the newest timestamp seen from that origin. The timestamps are kept only in memory, so after a restart everything that was still on its way through another node is applied again. The node's own earlier writes come back too: its UUID is new after every start, so it takes them for those of another node. With a one-second lag on one link all 100 of 100 `INCR`, `RPUSH` and `LPOP` were applied twice; a second `LPOP` removes another element. The number is what is written during the lag between the nodes, so restart a node only when its replicas and masters are close to it. `multi-master-no-forward yes` hides it, because nothing is forwarded. Branch `proto/keep-origin-marks` saves the timestamps, including the node's own, in the RDB (AUX `repl-replay-marks`, older versions ignore it).
+9. ~~**Writes applied twice after a restart (`INCR`, `RPUSH`, `LPOP`)**~~ — **fixed in row 27** (`repl-replay-marks` RDB AUX field, MR `!5`, `96787555d`).
 10. **A replica that attaches in the middle of a batch** is not counted in `repl_lowest_off` until the next flush, so a backlog resize in that window could drop bytes it still needs. Plausible from the code, not reproduced.
 11. **`REPLICAOF REMOVE` on an active replica** overwrites the secondary ID, so replicas that still use it need a full copy.
 12. **`SHUTDOWN` loses acknowledged writes with `server-threads` above 1:** `prepareForShutdown()` saves the RDB under the global lock and then releases it (for `asyncworkqueue->shutdown()` and when the thread ends). Commands that other threads had already read run after that: the client gets `OK`, the write is neither in the RDB nor sent to the replicas. With 24 clients and 300-1000 writes per second 1 to 56 writes were lost in 157 of 162 shutdowns of `6.3.4` and `6.3.5`. Proposal: a flag set right after the final save that makes `processCommand()` close the connection instead of running the command, so that the client sees an error. The same place could wait for replicas of other threads, which `flushSlavesOutputBuffers()` skips; a replica that is behind the RDB by a single byte needs a full copy. That happened in 1 of 252 shutdowns on an idle machine and in 12 of 167 on a busy one, the same with `6.3.5` and `6.3.6`. Until then: `CLIENT PAUSE <ms> ALL` half a second before the stop, with it none of 73 shutdowns lost a write or left a replica behind. Never `WRITE`, see item 15.

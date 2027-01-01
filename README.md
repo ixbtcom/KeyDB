@@ -1,4 +1,4 @@
-# KeyDB 6.3.6 (`ixbtcom/KeyDB` Maintained Fork)
+# KeyDB 6.3.7 (`ixbtcom/KeyDB` Maintained Fork)
 
 > **Notice:** This repository (`ixbtcom/KeyDB`) is an independent, community-maintained fork of [`Snapchat/KeyDB`](https://github.com/Snapchat/KeyDB) continuing the 6.3.x release line. **This is not an official Snap Inc. / Snapchat release.** Upstream `Snapchat/KeyDB` published its last release (`v6.3.4`) in October 2023 and its last commit in April 2024.
 
