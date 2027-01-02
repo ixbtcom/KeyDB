@@ -129,7 +129,7 @@ on disk then exits.
 A client may be able to check if the operation succeeded using the `LASTSAVE`
 command.
 
-Please refer to the [persistence documentation](https://docs.keydb.dev/docs/persistence/) for detailed information.
+Please refer to the [persistence documentation](/docs/persistence/) for detailed information.
 
 ---
 
@@ -143,7 +143,7 @@ Please refer to the [persistence documentation](https://docs.keydb.dev/docs/pers
 
 #### Description:
 
-Instruct KeyB to start an [Append Only File](https://docs.keydb.dev/docs/persistence/) rewrite process.
+Instruct KeyB to start an [Append Only File](/docs/persistence/) rewrite process.
 The rewrite will create a small optimized version of the current Append Only
 File.
 
@@ -165,7 +165,7 @@ Specifically:
 Since KeyDB 2.4 the AOF rewrite is automatically triggered by KeyDB, however the
 `BGREWRITEAOF` command can be used to trigger a rewrite at any time.
 
-Please refer to the [persistence documentation](https://docs.keydb.dev/docs/persistence/) for detailed information.
+Please refer to the [persistence documentation](/docs/persistence/) for detailed information.
 
 #### Return:
 
@@ -720,7 +720,7 @@ are no elements to pop from any of the given lists.
 An element is popped from the tail of the first list that is non-empty, with the
 given keys being checked in the order that they are given.
 
-See the [BLPOP documentation](/docs/commands/#BLPOP) for the exact semantics, since `BRPOP` is
+See the [BLPOP documentation](/docs/commands/#blpop) for the exact semantics, since `BRPOP` is
 identical to `BLPOP` with the only difference being that it pops elements from
 the tail of a list instead of popping from the head.
 
@@ -3155,7 +3155,7 @@ CONFIG SET SAVE "900 1 300 10"
 It is possible to switch persistence from RDB snapshotting to append-only file
 (and the other way around) using the `CONFIG SET` command.
 For more information about how to do that please check the [persistence
-page](https://docs.keydb.dev/docs/persistence/)
+page](/docs/persistence/)
 
 In general what you should know is that setting the `appendonly` parameter to
 `yes` will start a background process to save the initial append-only file
@@ -3347,7 +3347,7 @@ keydb-cli> DEL key1 key2 key3
 
 #### Description: 
 
-Flushes all previously queued commands in a [transaction](https://docs.keydb.dev/docs/transactions/) and restores the
+Flushes all previously queued commands in a [transaction](/docs/transactions/) and restores the
 connection state to normal.
 
 If `WATCH` was used, `DISCARD` unwatches all keys watched by the connection.
@@ -4256,7 +4256,7 @@ KeyDB has support for native
 Lua debugging. The KeyDB Lua debugger is a remote debugger consisting of
 a server, which is KeyDB itself, and a client, which is by default `keydb-cli`.
 
-The Lua debugger is described in the [Lua scripts debugging document](https://docs.keydb.dev/docs/ldb) of the Troubleshooting section of the KeyDB documentation.
+The Lua debugger is described in the [Lua scripts debugging document](/docs/ldb) of the Troubleshooting section of the KeyDB documentation.
 
 ---
 
@@ -4512,7 +4512,7 @@ regardless of the number of expires where TTL>0. Prior to v5.1 a randomized algo
 and overdue expires could build up significantly with potentially long delays in certain scenarios. Since
 v5.1, expires also use up less memory. 
 
-Take a look at [this article](https://docs.keydb.dev/blog/2019/10/21/blog-post/) to learn more about how v5.1 EXPIRE 
+Take a look at the original `docs.keydb.dev` article (no longer online) to learn more about how v5.1 EXPIRE 
 has major advantages over past versions 
 
 #### How expires are handled in the replication link and AOF file
@@ -6434,7 +6434,7 @@ OK
 
 The above command sets `mytestcounter` to zero at Unix Timestamp 1610941618000 milliseconds. This will occur only once. Note that we must specify a delay time. Once the task has completed the KEY will be removed and the name `mytestname2` will no longer exist.
 
-For more information and examples on KEYDB.CRON, take a look at this blog post: https://docs.keydb.dev/blog/2021/01/26/blog-post/
+For more information and examples on KEYDB.CRON, the original `docs.keydb.dev` blog post is no longer online.
 
 ---
 
@@ -6565,7 +6565,7 @@ I have a few advices for you:
 
 For more information refer to the [Latency Monitoring Framework page][lm].
 
-[lm]: https://docs.keydb.dev/docs/latency-monitor/
+[lm]: /docs/latency-monitor/
 
 #### Return:
 
@@ -6643,7 +6643,7 @@ in the lower row) is the minimum, and a # in the higher row is the maximum.
 
 For more information refer to the [Latency Monitoring Framework page][lm].
 
-[lm]: https://docs.keydb.dev/docs/latency-monitor/
+[lm]: /docs/latency-monitor/
 
 #### Return:
 
@@ -6660,7 +6660,7 @@ subcommands.
 
 For more information refer to the [Latency Monitoring Framework page][lm].
 
-[lm]: https://docs.keydb.dev/docs/latency-monitor/
+[lm]: /docs/latency-monitor/
 
 #### Return :
 
@@ -6714,7 +6714,7 @@ keydb-cli> LATENCY HISTORY COMMAND
 
 For more information refer to the [Latency Monitoring Framework page][lm].
 
-[lm]: https://docs.keydb.dev/docs/latency-monitor/
+[lm]: /docs/latency-monitor/
 
 #### Return:
 
@@ -6758,7 +6758,7 @@ keydb-cli> LATENCY LATEST
 
 For more information refer to the [Latency Monitoring Framework page][lm].
 
-[lm]: https://docs.keydb.dev/docs/latency-monitor/
+[lm]: /docs/latency-monitor/
 
 #### Return:
 
@@ -6808,7 +6808,7 @@ Valid values for `event` are:
 
 For more information refer to the [Latency Monitoring Framework page][lm].
 
-[lm]: https://docs.keydb.dev/docs/latency-monitor/
+[lm]: /docs/latency-monitor/
 
 #### Return:
 
@@ -7912,7 +7912,7 @@ keydb-cli> MGET key1 key2 key3
 
 **Related Commands:** [DISCARD](/docs/commands/#discard), [EXEC](/docs/commands/#exec), [MULTI](/docs/commands/#multi), [UNWATCH](/docs/commands/#unwatch), [WATCH](/docs/commands/#watch)
 
-Marks the start of a [transaction](https://docs.keydb.dev/docs/transactions/) block.
+Marks the start of a [transaction](/docs/transactions/) block.
 Subsequent commands will be queued for atomic execution using `EXEC`.
 
 
@@ -8451,7 +8451,7 @@ Initiates a replication stream from the master.
 
 The PSYNC command is called by KeyDB replicas for initiating a replication stream from the master.
 
-For more information about replication in KeyDB, please check the [replication page](https://docs.keydb.dev/docs/replication).
+For more information about replication in KeyDB, please check the [replication page](/docs/replication).
 
 #### Return value:
 
@@ -9259,7 +9259,7 @@ However in case of issues preventing KeyDB to create the background saving child
 (for instance errors in the fork(2) system call), the `SAVE` command can be a
 good last resort to perform the dump of the latest dataset.
 
-Please refer to the [persistence documentation](https://docs.keydb.dev/docs/persistence/) for detailed information.
+Please refer to the [persistence documentation](/docs/persistence/) for detailed information.
 
 
 #### Return:

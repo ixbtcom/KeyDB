@@ -13,13 +13,13 @@ This document will discuss migration from Redis to KeyDB and vice versa. In each
 
 ## Create a Snapshot
 
-Using [SAVE](https://docs.keydb.dev/docs/commands/#save) or [BGSAVE](https://docs.keydb.dev/docs/commands/#bgsave) you can create an RDB backup file of the database. If you are saving in production where you don't want any downtime it is recommended to use BGSAVE to prevent blocking clients as SAVE performs synchronously.
+Using [SAVE](/docs/commands/#save) or [BGSAVE](/docs/commands/#bgsave) you can create an RDB backup file of the database. If you are saving in production where you don't want any downtime it is recommended to use BGSAVE to prevent blocking clients as SAVE performs synchronously.
 
 The dump.rdb file is saved in your redis/keydb working directory.
 
 If you were using Redis, you can now launch KeyDB Open Source and point to the .rdb file you created (specified 'dir' in .conf). You can also reuse your previous redis.conf file and append any new config options you wish to use from keydb.conf.
 
-If you are migrating on the same machine with the same .conf file you may want to use the [SHUTDOWN](https://docs.keydb.dev/docs/commands/#shutdown) command as you will need to shutdown your old node if using identical configuration/same port.
+If you are migrating on the same machine with the same .conf file you may want to use the [SHUTDOWN](/docs/commands/#shutdown) command as you will need to shutdown your old node if using identical configuration/same port.
 
 For example:
 ```
@@ -32,16 +32,16 @@ This method may result in brief downtime depending on how you swap over and if y
 ## Use a Replica
 
 On a live system, if you want a seamless swapover you can simply create a replica node of the server you wish to migrate, then promote the replica to master. 
-See [replicaof](https://docs.keydb.dev/docs/commands/#replicaof) command reference, or further explanation of [replicas here](https://docs.keydb.dev/docs/replication/)
+See [replicaof](/docs/commands/#replicaof) command reference, or further explanation of [replicas here](/docs/replication/)
 ```
 $ keydb-cli>6379: replicaof redis_node_ipaddress redis_node_port
 $ keydb-cli>6379: replicaof no one
 ```
-After the replica is synced you can promote it to master with the REPLICAOF NO ONE command via keydb-cli or redis-cli. This is the simple version, for more details on creating and promoting replica nodes see [this document](https://docs.keydb.dev/docs/replication/) on replication.
+After the replica is synced you can promote it to master with the REPLICAOF NO ONE command via keydb-cli or redis-cli. This is the simple version, for more details on creating and promoting replica nodes see [this document](/docs/replication/) on replication.
 
 ## Other methods
 
-You can use [DUMP](https://docs.keydb.dev/docs/commands/#dump) and [RESTORE](https://docs.keydb.dev/docs/commands/#dump) as well if it suits your needs, however typically is not used in preference to the above methods for most cases.
+You can use [DUMP](/docs/commands/#dump) and [RESTORE](/docs/commands/#dump) as well if it suits your needs, however typically is not used in preference to the above methods for most cases.
 
 
 ## Migrating from KeyDB to Redis

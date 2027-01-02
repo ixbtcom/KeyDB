@@ -4,6 +4,10 @@ title: KeyDB Official Dockerfiles
 sidebar_label: Dockerfiles
 ---
 
+
+:::warning Legacy upstream page — not an `ixbtcom/KeyDB` channel
+This page is imported from archived `Snapchat/KeyDB-docs` (`3fef1d17`) for historical reference. Snap Inc. / EQ Alpha distribution channels, PPAs, Docker images, and support links described here do **not** apply to `ixbtcom/KeyDB`. See [Overview & Why this fork](/fork/) and [Install 6.3.7](/fork/install/).
+:::
 This page contains the dockerfiles used to generate different images and tags used for our images. They are listed here for transparency so you can see what you are getting. It also allows you to customize to a custom image that might meet your needs better.
 
 If you find some major improvements you think are beneficial we are open to feedback. 

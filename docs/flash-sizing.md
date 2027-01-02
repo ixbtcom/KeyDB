@@ -62,7 +62,7 @@ It is best to predict the machine size/type you would like to use and then test 
 ### KeyDB Settings
 
 * **maxmemory:** this setting dictates the amount of RAM allocated to KeyDB. Once set, your RAM usage for KeyDB will not exceed this. However during a BGSAVE if there is incoming traffic, this amount will increase up to 30%. RAM can also be used for replica output buffers with the eviction strategies used here. We recommend setting maxmemory to 50% of available RAM (default). However if you increase swap space to the equivalent of RAM you can increase maxmemory up to 70%.  If increased higher you increase risk of slowdowns upon entering swap space. Also keep in mind system memory being used and memory that may be consumed by other applications, especially if you are running on a shared server.
-* **maxmemory-policy:** typically an `allkeys-lru` (least recently used) or an `allkeys-lfu` (least frequently used) policy is set. It works well to ensure a working 'hot' set of data remains in memory. [Other policies](https://docs.keydb.dev/docs/lru-cache/#eviction-policies) can be used as well.
+* **maxmemory-policy:** typically an `allkeys-lru` (least recently used) or an `allkeys-lfu` (least frequently used) policy is set. It works well to ensure a working 'hot' set of data remains in memory. [Other policies](/docs/lru-cache/#eviction-policies) can be used as well.
 * **maxmemory-samples:** This is the number of samples to select from when evicting. Default is 16 which is a good number for most use cases with FLASH. If required this can be increased (log warnings)
 
 
@@ -103,7 +103,7 @@ Memtier parameters of note for this test: (see `memtier_benchmark --help` for al
 * --key-pattern=PATTERN : For loading you will want a P:P pattern, and for testing you will likely want a G:G pattern. P=parallel where each client has a set amount of key range so they are not duplicating writes. G=Gaussian distribution pattern representative of most workloads. If you use R=random pattern this will end up reading mostly from disk and will be slower, but may be applicable for the use cases that likely will not be reading much from the hot data set.
 * --cluster-mode : this setting is required if you are running keydb in cluster mode enabled.
 
-If you are sized correctly for write IOPS and not exceeding what KeyDB can do, when reading mostly from the hot tier, performance should remain quite fast while allowing for a large DB size as can be seen in [this blog post](https://docs.keydb.dev/blog/2020/01/05/blog-post/)
+If you are sized correctly for write IOPS and not exceeding what KeyDB can do, when reading mostly from the hot tier, performance should remain quite fast while allowing for a large DB size. *(The original `docs.keydb.dev` blog post is no longer online.)*
 
 Currently KeyDB consolidates client connections at 50 for the first thread and so on to help reduce latency for most use cases. If you would like to ensure more threads are used with keydb during your workload with 50 or less client connections, you can specify the KeyDB config file option `--min-clients-per-thread 0`
 

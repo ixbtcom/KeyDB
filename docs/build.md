@@ -8,7 +8,7 @@ sidebar_label:  Building KeyDB
 
 This document reviews how to build open source KeyDB yourself.
 
-If you are looking for a prebuilt DEB or RPM package, take a look through our DOCS or check out https://keydb.dev/downloads
+If you are looking for prebuilt `ixbtcom/KeyDB` `.deb` packages, see [Install 6.3.7](/fork/install/).
 
 ## Build Example
 

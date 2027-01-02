@@ -4,7 +4,7 @@
 
 This fork is based on `Snapchat/KeyDB` `main` (`603ebb27f`), which includes `v6.3.4` plus the 12 post-release upstream commits merged through April 2024 (`SWAPDB` multi-client fix, `blocked.cpp` panic diagnostics, 32-bit replication build fix, ARM64 PC fix, macOS `stat64` removal, optional `USE_SYSTEM_*` build flags, RPM script, and README typo fixes).
 
-Latest release: **[`ixbtcom/KeyDB` Releases (latest)](https://github.com/ixbtcom/KeyDB/releases/latest)** | All releases: **[Releases](https://github.com/ixbtcom/KeyDB/releases)**
+Latest release: **[`ixbtcom/KeyDB` Releases (latest)](https://github.com/ixbtcom/KeyDB/releases/latest)** | All releases: **[Releases](https://github.com/ixbtcom/KeyDB/releases)** | Documentation site: **[ixbtcom.github.io/KeyDB](https://ixbtcom.github.io/KeyDB/)**
 
 ---
 

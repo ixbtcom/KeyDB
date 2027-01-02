@@ -95,7 +95,7 @@ KeyDB Cluster
 ---
 
 KeyDB Cluster will be the preferred way to get automatic sharding and high availability.
-You can get more information about KeyDB Cluster in the [Cluster tutorial](https://docs.keydb.dev/docs/cluster-tutorial).
+You can get more information about KeyDB Cluster in the [Cluster tutorial](/docs/cluster-tutorial).
 
 Once KeyDB Cluster is available, and if a KeyDB Cluster compliant client is available for your language, KeyDB Cluster will be the de facto standard for KeyDB partitioning.
 

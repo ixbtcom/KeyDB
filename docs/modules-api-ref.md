@@ -1596,7 +1596,7 @@ Warning: the notification callbacks are performed in a synchronous manner,
 so notification callbacks must to be fast, or they would slow KeyDB down.
 If you need to take long actions, use threads to offload them.
 
-See https://docs.keydb.dev/docs/notifications/ for more information.
+See /docs/notifications/ for more information.
 
 ## `RedisModule_RegisterClusterMessageReceiver`
 

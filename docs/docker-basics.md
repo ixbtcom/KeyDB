@@ -4,6 +4,10 @@ title: Getting Started with Docker
 sidebar_label: Using Docker
 ---
 
+
+:::warning Legacy upstream page — not an `ixbtcom/KeyDB` channel
+This page is imported from archived `Snapchat/KeyDB-docs` (`3fef1d17`) for historical reference. Snap Inc. / EQ Alpha distribution channels, PPAs, Docker images, and support links described here do **not** apply to `ixbtcom/KeyDB`. See [Overview & Why this fork](/fork/) and [Install 6.3.7](/fork/install/).
+:::
 ## KeyDB Open Source docker images
 
 You can find the docker repository here: https://hub.docker.com/r/eqalpha/keydb
@@ -23,7 +27,7 @@ You can also run simply with `docker run eqalpha/keydb`. The above command simpl
 docker run -name some-keydb -d eqalpha/keydb keydb-server /etc/keydb/keydb.conf --server-threads 4 --requirepass password 
 ```
 Make sure you specify the program you are running (keydb-server) for which to modify the parameters for. Next specify the config parameter you would like to modify when starting the container with `--parameter-name value`.
-You can see the full set of configuration options [here](https://docs.keydb.dev/docs/config-file/)
+You can see the full set of configuration options [here](/docs/config-file/)
 
 ## Bind port
 
@@ -48,7 +52,7 @@ As requested by users for Redis compatibility, we have included symbolic links f
 ```
 $ docker run --name some-keydb -d eqalpha/keydb keydb-server /etc/keydb/keydb.conf --appendonly yes
 ```
-This enables data to be saved every second. Read up more about AOF [configuration options here](https://docs.keydb.dev/docs/config-file/) to modify persistence options further.
+This enables data to be saved every second. Read up more about AOF [configuration options here](/docs/config-file/) to modify persistence options further.
 If persistence is enabled, data is stored in the `VOLUME /data`, which can be used with `--volumes-from some-volume-container` or `-v /docker/host/dir:/data` (see [docs.docker volumes](https://docs.docker.com/storage/volumes/)).
 
 ## Connect to it from an application

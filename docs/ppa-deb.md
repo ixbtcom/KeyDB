@@ -5,6 +5,10 @@ sidebar_label: PPA & DEB Install
 ---
 
 
+
+:::warning Legacy upstream page — not an `ixbtcom/KeyDB` channel
+This page is imported from archived `Snapchat/KeyDB-docs` (`3fef1d17`) for historical reference. Snap Inc. / EQ Alpha distribution channels, PPAs, Docker images, and support links described here do **not** apply to `ixbtcom/KeyDB`. See [Overview & Why this fork](/fork/) and [Install 6.3.7](/fork/install/).
+:::
 ## About KeyDB Packaging
 
 Debian packages make installation of KeyDB easy. No need to worry about building the binaries, or directory setup. Just simply install and go!
