@@ -180,6 +180,7 @@ For known open issues and limitations (such as full-copy write loss under load a
 - [`CHANGELOG.md`](CHANGELOG.md) — detailed release notes for `6.3.5`, `6.3.6`, and `6.3.7`.
 - [`00-RELEASENOTES`](00-RELEASENOTES) — concise release urgency summary and historical release notes.
 - [`TLS.md`](TLS.md) — TLS setup and usage.
+- [`docs/`](docs/README.md) — imported upstream reference documentation snapshot from [`Snapchat/KeyDB-docs`](https://github.com/Snapchat/KeyDB-docs) (`3fef1d17`, licensed under **CC-BY-SA-4.0**, see [`docs/LICENSE`](docs/LICENSE)).
 - [`CONDUCT`](CONDUCT) — code of conduct.
 - [`COPYING`](COPYING) — **BSD-3-Clause** license (Copyright Salvatore Sanfilippo, John Sully, EQ Alpha Technology Ltd., Snap Inc., and contributors).
 
