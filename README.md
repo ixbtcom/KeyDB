@@ -1,358 +1,186 @@
-# KeyDB 6.3.7 (`ixbtcom/KeyDB` Maintained Fork)
+# KeyDB 6.3.7 (`ixbtcom/KeyDB`)
 
-> **Notice:** This repository (`ixbtcom/KeyDB`) is an independent, community-maintained fork of [`Snapchat/KeyDB`](https://github.com/Snapchat/KeyDB) continuing the 6.3.x release line. **This is not an official Snap Inc. / Snapchat release.** Upstream `Snapchat/KeyDB` published its last release (`v6.3.4`) in October 2023 and its last commit in April 2024.
+> **Disclaimer:** `ixbtcom/KeyDB` is an independent, community-maintained fork of [`Snapchat/KeyDB`](https://github.com/Snapchat/KeyDB) continuing the 6.3.x release line. **This is not an official Snap Inc. / Snapchat release.** Upstream `Snapchat/KeyDB` published its last release (`v6.3.4`) in October 2023 and its last commit in April 2024.
 
-## What Changed Since `v6.3.4`
+This fork is based on `Snapchat/KeyDB` `main` (`603ebb27f`), which includes `v6.3.4` plus the 12 post-release upstream commits merged through April 2024 (`SWAPDB` multi-client fix, `blocked.cpp` panic diagnostics, 32-bit replication build fix, ARM64 PC fix, macOS `stat64` removal, optional `USE_SYSTEM_*` build flags, RPM script, and README typo fixes).
 
-- **Base:** Full `Snapchat/KeyDB` `main` history (`603ebb27f`), including the 12 post-`v6.3.4` upstream commits (`SWAPDB` multi-client fix, `blocked.cpp` panic diagnostics, 32-bit replication build fix, ARM64 PC fix, macOS `stat64` removal, optional `USE_SYSTEM_*` flags).
-- **Critical stability & concurrency fixes:**
-  - `clients_timeout_table` leak, UAF, and permanent `g_lock` deadlock on early unblock/disconnect (`#928`, `#924`, `#745`).
-  - `redisFork()` vs `AsyncWorkQueue` 3-way deadlock (`#883`, `#794`).
-  - `m_numexpires` counter drift and `BGSAVE` crash-loop in `active-replica` / `multi-master` (`#743`, `KEYDB.MVCCRESTORE`, `restoreSnapshot()`, `prepOverwriteForSnapshot()`).
-  - Eviction `replica->lock` temporary-lock race, `repl_transfer_fd = -1` (avoiding `close(0)`), `MasterSaveInfo::selected_db` copy fix, `SET ... KEEPTTL` expired-key fix (`#990`), and `DECRBY LLONG_MIN` overflow fix (`#989`).
-- **Security backports (strictly BSD-3-Clause / MIT / BSD-2-Clause):**
-  - Lua 5.1: `CVE-2025-49844`, `CVE-2025-46817`, `CVE-2025-46819`, `CVE-2024-31449` (`#905`), `CVE-2024-46981`, `CVE-2022-24834`.
-  - Network & auth: `CVE-2023-45145`, `CVE-2025-21605`, `CVE-2025-48367`, `CVE-2025-49112`.
-  - Data parsing, RDB `RESTORE` & TLS: `CVE-2025-32023`, `CVE-2022-36021`, `CVE-2024-31228`, `CVE-2026-25243` (+ Valkey PR `#3920`), `CVE-2026-63639`, `CVE-2026-56684`.
-- See [`PATCHES.md`](PATCHES.md) for the complete source/commit/license provenance table and [`CHANGELOG.md`](CHANGELOG.md) for release notes.
-
-## Scope of Support & Compatibility
-
-- **Drop-in replacement for KeyDB 6.3.4:** Binary names (`keydb-server`, `keydb-cli`, `keydb-benchmark`, `keydb-check-rdb`, `keydb-check-aof`), configuration files (`/etc/keydb/keydb.conf`), systemd units, and Debian package names (`keydb-*`) are unchanged.
-- **Wire & RDB compatibility:** Fully compatible with KeyDB `6.3.4` in mixed-version `active-replica` `multi-master` rings and bidirectional `dump.rdb` upgrade/rollback.
-- **Tested focus:** Linux (`x86_64`), `active-replica` + `multi-master`, `server-threads >= 2`, Streams + consumer groups, blocking commands, Lua scripting, RDB persistence, and TLS (`BUILD_TLS=yes USE_SYSTEMD=yes ENABLE_FLASH=no`).
-- **Low-priority / not actively maintained here:** FLASH (RocksDB storage provider), AOF, Sentinel, and Redis Cluster mode remain upstream code without active feature development in this fork.
+Latest release: **[`ixbtcom/KeyDB` Releases (latest)](https://github.com/ixbtcom/KeyDB/releases/latest)** | All releases: **[Releases](https://github.com/ixbtcom/KeyDB/releases)**
 
 ---
 
-![Current Release](https://img.shields.io/github/release/JohnSully/KeyDB.svg)
-![CI](https://github.com/JohnSully/KeyDB/workflows/CI/badge.svg?branch=unstable)
-[![StackShare](http://img.shields.io/badge/tech-stack-0690fa.svg?style=flat)](https://stackshare.io/eq-alpha-technology-inc/eq-alpha-technology-inc)
+## Why this fork?
 
-##### KeyDB is now a part of Snap Inc! Check out the announcement [here](https://docs.keydb.dev/news/2022/05/12/keydb-joins-snap) 
+Production deployments running KeyDB 6.3.4 — especially with `active-replica` / `multi-master` and `server-threads >= 2` — hit deterministic deadlocks, crash loops, silent replication failures, and unpatched security CVEs. This fork ships targeted, regression-tested fixes strictly under permissive open-source licenses (`BSD-3-Clause`, `BSD-2-Clause`, and `MIT`): no Redis 7.4+ (RSALv2 / SSPLv1) code is included.
 
-##### [Release v6.3.0](https://github.com/EQ-Alpha/KeyDB/releases/tag/v6.3.0) is here with major improvements as we consolidate our Open Source and Enterprise offerings into a single BSD-3 licensed project. See our [roadmap](https://docs.keydb.dev/docs/coming-soon) for details. 
+### Highlights across `6.3.5` – `6.3.7`
 
-##### Want to extend KeyDB with Javascript?  Try [ModJS](https://github.com/JohnSully/ModJS)
+- **Active-replica / multi-master stability & partial resync (`6.3.6`, `6.3.7`):**
+  - Creates the replication backlog immediately after loading an RDB, preserves the loaded `replid` as the secondary ID up to `repl-offset + 1`, and remembers the master's new ID after `+CONTINUE <id>` (`repl-masters` in RDB), fixing full-resync loops after restarts.
+  - Preserves the secondary replication ID across a full copy from a master so returning peers can still perform a partial resync.
+  - Fixes `repl_batch_idxStart` assertions and stale `repl_backlog_off` on backlog resize.
+  - **`keep-origin-marks` (`6.3.7`):** persists per-origin MVCC replay marks (up to `MAX_MARKS=64`, including the node's own UUID and current MVCC timestamp) in the optional RDB AUX field `repl-replay-marks` so writes are not applied twice after an active-replica restart.
+  - **`XREADGROUP ... BLOCK` (`6.3.7`):** defers `handleClientsBlockedOnKeys()` until `FInReplicaReplay()` is false and guards `streamPropagateGroupID()` / `streamPropagateConsumerCreation()` so blocked stream readers woken by a replicated `XADD` propagate `XCLAIM ... LASTID` in order without `XGROUP SETID` echo loops.
+- **Critical concurrency & crash fixes (`6.3.5`):**
+  - **`clients_timeout_table`:** fixes deterministic leak, use-after-free, and permanent `g_lock` deadlock on early unblock/disconnect (`#928`, `#924`, `#745`).
+  - **`m_numexpires` & `BGSAVE` crash-loop:** repairs expire-counter desync in `KEYDB.MVCCRESTORE` (`INVALID_EXPIRE` sentinel), `restoreSnapshot()`, `prepOverwriteForSnapshot()`, `rdbSaveRio()`, and `rdbLoadRio()` (`#743`).
+  - **`writeToClient()` infinite loop:** prevents spinning forever under `repl_backlog_lock` when pending replica bytes equal exact `repl_backlog_size`, handles full rings in `resizeReplicationBacklog()`, and guards `repl_lowest_off >= 0` in `trimReplicationBacklog()`.
+  - **`redisFork()` vs `AsyncWorkQueue`:** resolves lock-order inversion deadlock (`#883`, `#794`), fixes eviction `replica->lock` temporary-lock race, prevents `close(0)` via `repl_transfer_fd = -1`, copies `MasterSaveInfo::selected_db`, fixes `SET ... KEEPTTL` on expired keys (`#990`), and rejects `DECRBY ... LLONG_MIN` overflow (`#989`).
+- **Security backports (`6.3.5`, BSD-3-Clause / MIT / BSD-2-Clause):**
+  - **Lua 5.1:** `CVE-2025-49844`, `CVE-2025-46817`, `CVE-2025-46819`, `CVE-2024-31449` (`#905`), `CVE-2024-46981`, `CVE-2022-24834`.
+  - **Network & auth:** `CVE-2023-45145`, `CVE-2025-21605`, `CVE-2025-48367`, `CVE-2025-49112`.
+  - **Data parsing, `RESTORE` & TLS:** `CVE-2025-32023`, `CVE-2022-36021`, `CVE-2024-31228`, `CVE-2026-25243`, `CVE-2026-63639`, `CVE-2026-56684` / `CVE-2026-81934`.
 
-##### Need Help? Check out our extensive [documentation](https://docs.keydb.dev).
+See [`PATCHES.md`](PATCHES.md) for the complete source commit and license provenance table, and [`CHANGELOG.md`](CHANGELOG.md) for per-release notes.
 
-##### KeyDB is on Slack. Click [here](https://docs.keydb.dev/slack/) to learn more and join the KeyDB Community Slack workspace.
+---
 
-What is KeyDB?
---------------
+## Upstream pull requests
 
-KeyDB is a high performance fork of Redis with a focus on multithreading, memory efficiency, and high throughput. In addition to performance improvements, KeyDB offers features such as Active Replication, FLASH Storage and Subkey Expires. KeyDB has a MVCC architecture that allows you to execute queries such as KEYS and SCAN without blocking the database and degrading performance.
+The core bug fixes from this fork have been submitted upstream to `Snapchat/KeyDB` (all currently open):
 
-KeyDB maintains full compatibility with the Redis protocol, modules, and scripts.  This includes the atomicity guarantees for scripts and transactions.  Because KeyDB keeps in sync with Redis development KeyDB is a superset of Redis functionality, making KeyDB a drop in replacement for existing Redis deployments.
+| PR | Title |
+|---|---|
+| [`Snapchat/KeyDB#996`](https://github.com/Snapchat/KeyDB/pull/996) | Fix clients_timeout_table leak, UAF, and deadlock on early unblock |
+| [`Snapchat/KeyDB#997`](https://github.com/Snapchat/KeyDB/pull/997) | Repair m_numexpires counter desync in MVCCRESTORE, snapshots, and RDB |
+| [`Snapchat/KeyDB#998`](https://github.com/Snapchat/KeyDB/pull/998) | Fix writeToClient() infinite loop on full replication backlog ring and zero-offset trim |
+| [`Snapchat/KeyDB#999`](https://github.com/Snapchat/KeyDB/pull/999) | Fix replication batch start index assertion and stale backlog offset on resize |
+| [`Snapchat/KeyDB#1000`](https://github.com/Snapchat/KeyDB/pull/1000) | Keep partial resync possible after active-replica restart and full copy |
+| [`Snapchat/KeyDB#1001`](https://github.com/Snapchat/KeyDB/pull/1001) | fix(streams): propagate blocked XREADGROUP updates after replica replay |
+| [`Snapchat/KeyDB#1002`](https://github.com/Snapchat/KeyDB/pull/1002) | Persist per-origin replay marks across active-replica restart |
 
-On the same hardware KeyDB can achieve significantly higher throughput than Redis. Active-Replication simplifies hot-spare failover allowing you to easily distribute writes over replicas and use simple TCP based load balancing/failover. KeyDB's higher performance allows you to do more on less hardware which reduces operation costs and complexity.
+---
 
-The chart below compares several KeyDB and Redis setups, including the latest Redis6 io-threads option, and TLS benchmarks.
+## Install from `.deb` packages
 
-<img src="https://docs.keydb.dev/img/blog/2020-09-15/ops_comparison.png"/>
+Prebuilt Ubuntu 22.04 (`jammy`, `amd64`) packages and `SHA256SUMS` are attached to each release on **[GitHub Releases](https://github.com/ixbtcom/KeyDB/releases/latest)**:
 
-See the full benchmark results and setup information here: https://docs.keydb.dev/blog/2020/09/29/blog-post/
+- `keydb_6.3.7-1.jammy1+ixbt1_all.deb`
+- `keydb-server_6.3.7-1.jammy1+ixbt1_amd64.deb`
+- `keydb-tools_6.3.7-1.jammy1+ixbt1_amd64.deb`
+- `keydb-sentinel_6.3.7-1.jammy1+ixbt1_amd64.deb`
+- `keydb-tools-dbgsym_6.3.7-1.jammy1+ixbt1_amd64.ddeb` (optional debug symbols)
+- `SHA256SUMS`
 
-Why fork Redis?
----------------
+Download all `.deb` files and `SHA256SUMS` from the release page, verify checksums, and install:
 
-KeyDB has a different philosophy on how the codebase should evolve.  We feel that ease of use, high performance, and a "batteries included" approach is the best way to create a good user experience.  While we have great respect for the Redis maintainers it is our opinion that the Redis approach focuses too much on simplicity of the code base at the expense of complexity for the user.  This results in the need for external components and workarounds to solve common problems - resulting in more complexity overall.
-
-Because of this difference of opinion features which are right for KeyDB may not be appropriate for Redis.  A fork allows us to explore this new development path and implement features which may never be a part of Redis.  KeyDB keeps in sync with upstream Redis changes, and where applicable we upstream bug fixes and changes. It is our hope that the two projects can continue to grow and learn from each other.
-
-Project Support
--------------------
-
-The KeyDB team maintains this project as part of Snap Inc. KeyDB is used by Snap as part of its caching infrastructure and is fully open sourced. There is no separate commercial product and no paid support options available. We really value collaborating with the open source community and welcome PRs, bug reports, and open discussion. For community support or to get involved further with the project check out our community support options [here](https://docs.keydb.dev/docs/support) (slack, forum, meetup, github issues). Our team monitors these channels regularly.
-
-
-Additional Resources
---------------------
-
-Try the KeyDB [Docker Image](https://hub.docker.com/r/eqalpha/keydb)
-
-Join us on [Slack](https://docs.keydb.dev/slack/)
-
-Learn more using KeyDB's extensive [documentation](https://docs.keydb.dev)
-
-See the [KeyDB Roadmap](https://docs.keydb.dev/docs/coming-soon) to see what's in store
-
-
-Benchmarking KeyDB
-------------------
-
-Please note keydb-benchmark and redis-benchmark are currently single threaded and too slow to properly benchmark KeyDB.  We recommend using a redis cluster benchmark tool such as [memtier](https://github.com/RedisLabs/memtier_benchmark).  Please ensure your machine has enough cores for both KeyDB and memtier if testing locally.  KeyDB expects exclusive use of any cores assigned to it.
-
-
-New Configuration Options
--------------------------
-
-With new features comes new options. All other configuration options behave as you'd expect.  Your existing configuration files should continue to work unchanged.
-
+```bash
+sha256sum -c --ignore-missing SHA256SUMS
+sudo apt install ./keydb_*.deb ./keydb-server_*.deb ./keydb-tools_*.deb
 ```
-    server-threads N
-    server-thread-affinity [true/false]
+
+Add `./keydb-sentinel_*.deb` if you use Sentinel. Binary names (`keydb-server`, `keydb-cli`, `keydb-benchmark`, `keydb-check-rdb`, `keydb-check-aof`), `/etc/keydb/keydb.conf`, systemd units, and package names are unchanged for drop-in upgrades from `6.3.4`.
+
+---
+
+## Build from source
+
+Install build and test dependencies (Ubuntu/Debian):
+
+```bash
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  build-essential pkg-config libsystemd-dev tcl tcl-dev tcl-tls \
+  uuid-dev libcurl4-openssl-dev nasm autotools-dev autoconf \
+  libjemalloc-dev libssl-dev libsnappy-dev zlib1g-dev libbz2-dev \
+  liblz4-dev libzstd-dev python3 strace
 ```
-The number of threads used to serve requests.  This should be related to the number of queues available in your network hardware, *not* the number of cores on your
-machine.  Because KeyDB uses spinlocks to reduce latency; making this too high will reduce performance.  We recommend using 4 here.  By default this is set to two.
 
+Clone tag `6.3.7` and build with TLS and systemd enabled (FLASH disabled):
+
+```bash
+git clone --branch 6.3.7 https://github.com/ixbtcom/KeyDB.git
+cd KeyDB
+make -j"$(nproc)" ENABLE_FLASH=no BUILD_TLS=yes USE_SYSTEMD=yes
+./src/keydb-server --version
 ```
-min-clients-per-thread 50
+
+Optional build/install flags:
+
+- `sudo make install` (or `make PREFIX=/opt/keydb install`) — installs binaries into `/usr/local/bin`.
+- `make distclean` — cleans vendored dependencies (`jemalloc`, `lua`, `hiredis`, `linenoise`) before rebuilding with changed options.
+- `make MALLOC=libc` — builds against libc malloc instead of the default `jemalloc` on Linux.
+- `make BUILD_TLS=no` — builds without TLS support.
+- `make ENABLE_FLASH=yes` — builds experimental FLASH storage (requires `git submodule update --init` for `deps/rocksdb`; not actively maintained in this fork).
+
+See [`TLS.md`](TLS.md) for configuring TLS connections.
+
+---
+
+## Running tests
+
+Deterministic regression suites covering the fixes in this fork:
+
+```bash
+python3 tests/regression/repro_expires.py --server ./src/keydb-server
+python3 tests/regression/repro_timeout_table_uaf.py --server ./src/keydb-server
+python3 tests/regression/test_net_security.py --server ./src/keydb-server
+python3 tests/regression/repro_repl_backlog_full_ring.py --server ./src/keydb-server
+python3 tests/regression/repro_backlog_batch_index.py --server ./src/keydb-server
+python3 tests/regression/repro_restart_backlog_psync.py --server ./src/keydb-server --ring
+python3 tests/regression/repro_xreadgroup_block.py --server ./src/keydb-server
+python3 tests/regression/repro_restart_duplicates.py --server ./src/keydb-server
 ```
-The minimum number of clients on a thread before KeyDB assigns new connections to a different thread. Tuning this parameter is a tradeoff between locking overhead and distributing the workload over multiple cores
 
+Cross-version upgrade and mixed-ring tests (when you also have older binaries available):
+
+```bash
+python3 tests/regression/test_rolling_upgrade.py \
+  --new-server ./src/keydb-server \
+  --node node1=/path/to/keydb-6.3.6 \
+  --node node2=/path/to/keydb-6.3.6 \
+  --node node3=/path/to/keydb-6.3.6
+
+python3 tests/regression/test_compat_multimaster.py \
+  --old-server /path/to/keydb-6.3.4 \
+  --new-server ./src/keydb-server
 ```
-replica-weighting-factor 2
+
+TLS and full Tcl unit/integration suites (matches `.github/workflows/ci.yml`):
+
+```bash
+./utils/gen-test-certs.sh
+./runtest --clients 1 --tls --single unit/tls --single unit/auth
+./runtest --clients 2 \
+  --skipunit unit/flash \
+  --skipunit integration/replication-psync-flash \
+  --skipunit integration/multimaster-psync
 ```
-KeyDB will attempt to balance clients across threads evenly; However, replica clients are usually much more expensive than a normal client, and so KeyDB will try to assign fewer clients to threads with a replica.  The weighting factor below is intended to help tune this behavior.  A replica weighting factor of 2 means we treat a replica as the equivalent of two normal clients.  Adjusting this value may improve performance when replication is used.  The best weighting is workload specific - e.g. read heavy workloads should set this to 1.  Very write heavy workloads may benefit from higher numbers.
 
-```
-active-client-balancing yes
-```
-Should KeyDB make active attempts at balancing clients across threads?  This can impact performance accepting new clients.  By default this is enabled.  If disabled there is still a best effort from the kernel to distribute across threads with SO_REUSEPORT but it will not be as fair. By default this is enabled
+---
 
-```
-    active-replica yes
-```
-If you are using active-active replication set `active-replica` option to “yes”. This will enable both instances to accept reads and writes while remaining synced. [Click here](https://docs.keydb.dev/docs/active-rep/) to see more on active-rep in our docs section. There are also [docker examples]( https://docs.keydb.dev/docs/docker-active-rep/) on docs.
+## Upgrade notes
 
-```
-multi-master-no-forward no
-```
-Avoid forwarding RREPLAY messages to other masters? WARNING: This setting is dangerous! You must be certain all masters are connected to eachother in a true mesh topology or data loss will occur! This command can be used to reduce multimaster bus traffic
+1. **Upgrading from `<= 6.3.5` (including `6.3.4`):** upgrade to **`6.3.6` first**, then to `6.3.7`. Version `6.3.7` removed the transitional `6.3.5 -> 6.3.6` empty full-resync workaround (former `PATCHES.md` row 25).
+2. **Upgrading from `6.3.6` to `6.3.7`:** direct rolling upgrades complete with zero full resyncs on healthy peers (`6.3.6+` remembers the new replication ID from `+CONTINUE <id>`). The new `repl-replay-marks` RDB AUX field is safely ignored by older KeyDB versions for mixed-version rings and rollback.
+3. **Always pause with `CLIENT PAUSE <ms> ALL`, never `WRITE`:**
+   - On an active replica, `CLIENT PAUSE <ms> WRITE` triggers `ASSERTION FAILED '!(areClientsPaused() && ...)'` in `propagate()` as soon as a replicated write arrives from a master.
+   - With `server-threads > 1`, `SHUTDOWN` can acknowledge writes arriving after the final RDB save. Run `CLIENT PAUSE <ms> ALL` about half a second before stopping each node (with `<ms>` longer than the final RDB save) so masters wait cleanly and replicas do not fall behind.
+4. **Before and after each node restart:** check replication lag, raise `client-output-buffer-limit replica` if your write rate is high, and check `sync_full` in `INFO stats` after each peer reconnects.
 
+For known open issues and limitations (such as full-copy write loss under load and concurrent `XADD *` across multiple masters), see the backlog section of [`PATCHES.md`](PATCHES.md).
 
-```
-    db-s3-object /path/to/bucket
-```
-If you would like KeyDB to dump and load directly to AWS S3 this option specifies the bucket.  Using this option with the traditional RDB options will result in KeyDB backing up twice to both locations.  If both are specified KeyDB will first attempt to load from the local dump file and if that fails load from S3.  This requires the AWS CLI tools to be installed and configured which are used under the hood to transfer the data.
+---
 
+## Scope of support & key options
 
-```
-storage-provider flash /path/to/flash
-```
-If you would like to use KeyDB FLASH storage, specify the storage medium followed by the directory path on your local SSD volume. Note that this feature is still considered experimental and should be used with discretion. See [FLASH Documentation](https://docs.keydb.dev/docs/flash) for more details on configuration and setting up your FLASH volume. 
+- **Tested focus:** Linux (`x86_64`), `active-replica` + `multi-master`, `server-threads >= 2`, Streams + consumer groups, blocking commands, Lua scripting, RDB persistence, and TLS.
+- **Not actively maintained here:** FLASH (RocksDB storage provider), AOF, Sentinel, and Redis Cluster mode remain upstream code without active feature development in this fork.
+- **Common KeyDB options in `keydb.conf`:**
+  - `server-threads N` (default `2`) and `server-thread-affinity [true/false]` — number of server threads serving requests concurrently.
+  - `active-replica yes` — enables active-active replication so connected nodes accept reads and writes while syncing.
+  - `multi-master-no-forward no` — avoids forwarding `RREPLAY` messages between masters (only safe in a true full mesh).
+  - `active-client-balancing yes`, `min-clients-per-thread 50`, `replica-weighting-factor 2` — thread load-balancing controls.
+- **Benchmarking:** `keydb-benchmark` is single-threaded; use [`memtier_benchmark`](https://github.com/RedisLabs/memtier_benchmark) for multithreaded throughput testing.
 
+---
 
-Building KeyDB
---------------
+## Documentation & license
 
-KeyDB can be compiled and is tested for use on Linux.  KeyDB currently relies on SO_REUSEPORT's load balancing behavior which is available only in Linux.  When we support marshalling connections across threads we plan to support other operating systems such as FreeBSD.
+- [`PATCHES.md`](PATCHES.md) — full patch inventory, upstream references, license provenance, and known backlog.
+- [`CHANGELOG.md`](CHANGELOG.md) — detailed release notes for `6.3.5`, `6.3.6`, and `6.3.7`.
+- [`00-RELEASENOTES`](00-RELEASENOTES) — concise release urgency summary and historical release notes.
+- [`TLS.md`](TLS.md) — TLS setup and usage.
+- [`CONDUCT`](CONDUCT) — code of conduct.
+- [`COPYING`](COPYING) — **BSD-3-Clause** license (Copyright Salvatore Sanfilippo, John Sully, EQ Alpha Technology Ltd., Snap Inc., and contributors).
 
-More on CentOS/Archlinux/Alpine/Debian/Ubuntu dependencies and builds can be found here: https://docs.keydb.dev/docs/build/
-
-Init and clone submodule dependencies:
-
-    % git submodule init && git submodule update
-
-Install dependencies:
-
-    % sudo apt install build-essential nasm autotools-dev autoconf libjemalloc-dev tcl tcl-dev uuid-dev libcurl4-openssl-dev libbz2-dev libzstd-dev liblz4-dev libsnappy-dev libssl-dev
-
-Compiling is as simple as:
-
-    % make
-
-To build with systemd support, you'll need systemd development libraries (such 
-as libsystemd-dev on Debian/Ubuntu or systemd-devel on CentOS) and run:
-
-    % make USE_SYSTEMD=yes
-
-To append a suffix to KeyDB program names, use:
-
-    % make PROG_SUFFIX="-alt"
-
-***Note that the following dependencies may be needed: 
-    % sudo apt-get install autoconf autotools-dev libnuma-dev libtool
-
-KeyDB by default is built with TLS enabled. To build without TLS support, use:
-
-    % make BUILD_TLS=no
-
-Running the tests with TLS enabled (you will need `tcl-tls`
-installed):
-
-    % ./utils/gen-test-certs.sh
-    % ./runtest --tls
-
-To build with KeyDB FLASH support, use:
-
-    % make ENABLE_FLASH=yes
-
-***Note that the KeyDB FLASH feature is considered experimental (beta) and should used with discretion
-
-
-Fixing build problems with dependencies or cached build options
----------
-
-KeyDB has some dependencies which are included in the `deps` directory.
-`make` does not automatically rebuild dependencies even if something in
-the source code of dependencies changes.
-
-When you update the source code with `git pull` or when code inside the
-dependencies tree is modified in any other way, make sure to use the following
-command in order to really clean everything and rebuild from scratch:
-
-    make distclean
-
-This will clean: jemalloc, lua, hiredis, linenoise.
-
-Also if you force certain build options like 32bit target, no C compiler
-optimizations (for debugging purposes), and other similar build time options,
-those options are cached indefinitely until you issue a `make distclean`
-command.
-
-Fixing problems building 32 bit binaries
----------
-
-If after building KeyDB with a 32 bit target you need to rebuild it
-with a 64 bit target, or the other way around, you need to perform a
-`make distclean` in the root directory of the KeyDB distribution.
-
-In case of build errors when trying to build a 32 bit binary of KeyDB, try
-the following steps:
-
-* Install the package libc6-dev-i386 (also try g++-multilib).
-* Try using the following command line instead of `make 32bit`:
-  `make CFLAGS="-m32 -march=native" LDFLAGS="-m32"`
-
-Allocator
----------
-
-Selecting a non-default memory allocator when building KeyDB is done by setting
-the `MALLOC` environment variable. KeyDB is compiled and linked against libc
-malloc by default, with the exception of jemalloc being the default on Linux
-systems. This default was picked because jemalloc has proven to have fewer
-fragmentation problems than libc malloc.
-
-To force compiling against libc malloc, use:
-
-    % make MALLOC=libc
-
-To compile against jemalloc on Mac OS X systems, use:
-
-    % make MALLOC=jemalloc
-
-Monotonic clock
----------------
-
-By default, KeyDB will build using the POSIX clock_gettime function as the
-monotonic clock source.  On most modern systems, the internal processor clock
-can be used to improve performance.  Cautions can be found here: 
-    http://oliveryang.net/2015/09/pitfalls-of-TSC-usage/
-
-To build with support for the processor's internal instruction clock, use:
-
-    % make CFLAGS="-DUSE_PROCESSOR_CLOCK"
-
-Verbose build
--------------
-
-KeyDB will build with a user friendly colorized output by default.
-If you want to see a more verbose output, use the following:
-
-    % make V=1
-
-Running KeyDB
--------------
-
-To run KeyDB with the default configuration, just type:
-
-    % cd src
-    % ./keydb-server
-
-If you want to provide your keydb.conf, you have to run it using an additional
-parameter (the path of the configuration file):
-
-    % cd src
-    % ./keydb-server /path/to/keydb.conf
-
-It is possible to alter the KeyDB configuration by passing parameters directly
-as options using the command line. Examples:
-
-    % ./keydb-server --port 9999 --replicaof 127.0.0.1 6379
-    % ./keydb-server /etc/keydb/6379.conf --loglevel debug
-
-All the options in keydb.conf are also supported as options using the command
-line, with exactly the same name.
-
-
-Running KeyDB with TLS:
-------------------
-
-Please consult the [TLS.md](TLS.md) file for more information on
-how to use KeyDB with TLS.
-
-
-Playing with KeyDB
-------------------
-
-You can use keydb-cli to play with KeyDB. Start a keydb-server instance,
-then in another terminal try the following:
-
-    % cd src
-    % ./keydb-cli
-    keydb> ping
-    PONG
-    keydb> set foo bar
-    OK
-    keydb> get foo
-    "bar"
-    keydb> incr mycounter
-    (integer) 1
-    keydb> incr mycounter
-    (integer) 2
-    keydb>
-
-You can find the list of all the available commands at https://docs.keydb.dev/docs/commands/
-
-Installing KeyDB
------------------
-
-In order to install KeyDB binaries into /usr/local/bin, just use:
-
-    % make install
-
-You can use `make PREFIX=/some/other/directory install` if you wish to use a
-different destination.
-
-Make install will just install binaries in your system, but will not configure
-init scripts and configuration files in the appropriate place. This is not
-needed if you just want to play a bit with KeyDB, but if you are installing
-it the proper way for a production system, we have a script that does this
-for Ubuntu and Debian systems:
-
-    % cd utils
-    % ./install_server.sh
-
-_Note_: `install_server.sh` will not work on Mac OSX; it is built for Linux only.
-
-The script will ask you a few questions and will setup everything you need
-to run KeyDB properly as a background daemon that will start again on
-system reboots.
-
-You'll be able to stop and start KeyDB using the script named
-`/etc/init.d/keydb_<portnumber>`, for instance `/etc/init.d/keydb_6379`.
-
-Multithreading Architecture
----------------------------
-
-KeyDB works by running the normal Redis event loop on multiple threads.  Network IO, and query parsing are done concurrently.  Each connection is assigned a thread on accept().  Access to the core hash table is guarded by spinlock.  Because the hashtable access is extremely fast this lock has low contention.  Transactions hold the lock for the duration of the EXEC command.  Modules work in concert with the GIL which is only acquired when all server threads are paused.  This maintains the atomicity guarantees modules expect.
-
-Unlike most databases the core data structure is the fastest part of the system.  Most of the query time comes from parsing the REPL protocol and copying data to/from the network.
-
-
-Code contributions
------------------
-
-Note: by contributing code to the KeyDB project in any form, including sending
-a pull request via Github, a code fragment or patch via private email or
-public discussion groups, you agree to release your code under the terms
-of the BSD license that you can find in the COPYING file included in the KeyDB
-source distribution.
-
-Please see the CONTRIBUTING file in this source distribution for more
-information.
-
-
+Contributions submitted to this repository are licensed under the **BSD-3-Clause** license in [`COPYING`](COPYING).
