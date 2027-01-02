@@ -70,13 +70,13 @@ export default function Home() {
             <Link className="button button--secondary button--lg" to="/fork/install/">
               Install 6.3.7
             </Link>
-            <Link className="button button--outline button--lg" style={{color: '#fff', borderColor: 'rgba(255,255,255,0.6)'}} to="/fork/">
+            <Link className="button button--outline button--lg" to="/fork/">
               Why this fork?
             </Link>
-            <Link className="button button--outline button--lg" style={{color: '#fff', borderColor: 'rgba(255,255,255,0.6)'}} to="/docs/intro/">
+            <Link className="button button--outline button--lg" to="/docs/intro/">
               Reference Docs
             </Link>
-            <Link className="button button--outline button--lg" style={{color: '#fff', borderColor: 'rgba(255,255,255,0.6)'}} href="https://github.com/ixbtcom/KeyDB/releases/latest">
+            <Link className="button button--outline button--lg" href="https://github.com/ixbtcom/KeyDB/releases/latest">
               GitHub Releases
             </Link>
           </div>
