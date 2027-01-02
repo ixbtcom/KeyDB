@@ -35,6 +35,24 @@
   color: #f8fafc;
 }
 
+.heroBanner code {
+  background: rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.heroBanner .button--outline {
+  color: #f8fafc;
+  border: 1.5px solid rgba(255, 255, 255, 0.72);
+  background: transparent;
+}
+
+.heroBanner .button--outline:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border-color: #ffffff;
+}
+
 .heroBadge {
   display: inline-block;
   margin-bottom: 1rem;
