@@ -21,7 +21,7 @@ RDB advantages
 * RDB is very good for disaster recovery, being a single compact file that can be transferred to far data centers, or onto Amazon S3 (possibly encrypted).
 * RDB maximizes KeyDB performances since the only work the KeyDB parent process needs to do in order to persist is forking a child that will do all the rest. The parent instance will never perform disk I/O or alike.
 * RDB allows faster restarts with big datasets compared to AOF.
-* On replicas, RDB supports [partial resynchronizations after restarts and failovers](https://docs.keydb.dev/docs/replication#partial-resynchronizations-after-restarts-and-failovers).
+* On replicas, RDB supports [partial resynchronizations after restarts and failovers](/docs/replication#partial-resynchronizations-after-restarts-and-failovers).
 
 RDB disadvantages
 ---

@@ -6,7 +6,7 @@ sidebar_label: License
 
 ## Content License
 
-*This license applies to all KeyDB Docs within the repository https://github.com/Snapchat/KeyDB-docs. These documents are displayed on https://docs.keydb.dev/docs/*
+*This license applies to all KeyDB Docs within the repository https://github.com/Snapchat/KeyDB-docs. These documents are displayed on /docs/*
 
 *This repo gives attribution to https://github.com/redis/redis-doc/. Since KeyDB originated as a fork of Redis, there is a lot of overlap in documentation and functionality. KeyDB has modified & adapted a number of documents from redis-doc for its use here as applicable to KeyDB. We appreciate all the hard work that has gone into this project and are exicted to continue sharing our learnings with the community!*
 

@@ -22,7 +22,7 @@ if a client loses the connection to the server in the context of a
 transaction before calling the `EXEC` command none of the operations
 are performed, instead if the `EXEC` command is called, all the
 operations are performed. When using the
-[append-only file](https://docs.keydb.dev/docs/persistence#append-only-file) KeyDB makes sure
+[append-only file](/docs/persistence#append-only-file) KeyDB makes sure
 to use a single write(2) syscall to write the transaction on disk.
 However if the KeyDB server crashes or is killed by the system administrator
 in some hard way it is possible that only a partial number of operations
@@ -33,7 +33,7 @@ server can start again.
 KeyDB allows for an extra guarantee to the
 above two, in the form of optimistic locking in a way very similar to a
 check-and-set (CAS) operation.
-This is documented [later](#cas) on this page.
+This is documented [later](#optimistic-locking-using-check-and-set) on this page.
 
 ## Usage
 
@@ -243,7 +243,7 @@ If `EXEC` fails (i.e. returns a @nil-reply) we just repeat the operation.
 
 ## KeyDB scripting and transactions
 
-A [KeyDB script](https://docs.keydb.dev/docs/commands#eval) is transactional by definition, so everything
+A [KeyDB script](/docs/commands#eval) is transactional by definition, so everything
 you can do with a KeyDB transaction, you can also do with a script, and
 usually the script will be both simpler and faster.
 

@@ -72,7 +72,7 @@ Set maxmemory with the directive `--maxmemory [max-memory-amount]`. The default 
 
 ### Set Eviction Policy
 
-For more on setting the maxmemory and eviction policies check out [ this document ](https://docs.keydb.dev/docs/lru-cache/). However keep in mind, the data is not removed with KeyDB on FLASH, it is just removed from DRAM but still available in FLASH.
+For more on setting the maxmemory and eviction policies check out [ this document ](/docs/lru-cache/). However keep in mind, the data is not removed with KeyDB on FLASH, it is just removed from DRAM but still available in FLASH.
 
 To excerpt the document:
 

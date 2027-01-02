@@ -17,7 +17,7 @@ This document is targeted at KeyDB clients developers that want to support Senti
 * Automatic configuration of clients via Sentinel.
 * Improved safety of KeyDB Sentinel automatic failover.
 
-For details about how KeyDB Sentinel works, please check the [KeyDB Documentation](https://docs.keydb.dev/docs/sentinel), as this document only contains information needed for KeyDB client developers, and it is expected that readers are familiar with the way KeyDB Sentinel works.
+For details about how KeyDB Sentinel works, please check the [KeyDB Documentation](/docs/sentinel), as this document only contains information needed for KeyDB client developers, and it is expected that readers are familiar with the way KeyDB Sentinel works.
 
 KeyDB service discovery via Sentinel
 ===
@@ -135,7 +135,7 @@ It is not needed for a client to be able to make the list persistent updating it
 Subscribe to Sentinel events to improve responsiveness
 ===
 
-The [Sentinel documentation](https://docs.keydb.dev/docs/sentinel) shows how clients can connect to
+The [Sentinel documentation](/docs/sentinel) shows how clients can connect to
 Sentinel instances using Pub/Sub in order to subscribe to changes in the
 KeyDB instances configurations.
 

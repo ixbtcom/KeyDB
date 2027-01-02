@@ -4,6 +4,10 @@ title: About KeyDB
 sidebar_label: About KeyDB
 ---
 
+
+:::warning Legacy upstream page — not an `ixbtcom/KeyDB` channel
+This page is imported from archived `Snapchat/KeyDB-docs` (`3fef1d17`) for historical reference. Snap Inc. / EQ Alpha distribution channels, PPAs, Docker images, and support links described here do **not** apply to `ixbtcom/KeyDB`. See [Overview & Why this fork](/fork/) and [Install 6.3.7](/fork/install/).
+:::
 We believe performance ultimately provides freedom to users  – KeyDB is fast, provides high throughput out of the box and you don't need to be a database expert to use it. KeyDB does a lot more under the hood enabling you to focus on what counts.
 
 > *If you had to move to a new house would you rather use a car or a 40ft truck? One method involves careful thought on what you bring and how to pack it in, the other you throw everything in without a second thought and go*

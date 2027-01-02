@@ -5,6 +5,10 @@ sidebar_label: KeyDB AWS AMI
 ---
 
 
+
+:::warning Legacy upstream page — not an `ixbtcom/KeyDB` channel
+This page is imported from archived `Snapchat/KeyDB-docs` (`3fef1d17`) for historical reference. Snap Inc. / EQ Alpha distribution channels, PPAs, Docker images, and support links described here do **not** apply to `ixbtcom/KeyDB`. See [Overview & Why this fork](/fork/) and [Install 6.3.7](/fork/install/).
+:::
 ## About the KeyDB Pro AMI
 
 The KeyDB Pro AWS AMI is an Amazon Machine Image that is fully set up and configured for use. The AMI can be set up in seconds and launched through the Amazon interface, through the client, or API. You can also SSH into it and run the keydb-setup tool.
@@ -96,11 +100,11 @@ Click “Continue to Subscribe” and “Accept Terms”
 
 ### Select EC2 Instance
 
-![image](/img/doc/ami/select_instance.png)
+*(image omitted: image asset was not included in upstream `Snapchat/KeyDB-docs`.)*
 
 Under Instance Storage you will see two types of SSD storage. EBS volumes and NVMe direct attached SSDs. If you are using KeyDB on FLASH best performance can be seen with direct attached NVMe SSDs on m5d/r5d/i3/c5d/etc. 
 
-KeyDB is multithreaded and will automatically allocate up to 7 cores for use with KeyDB. The more cores available typically the higher the performance and throughput. You can reference this [blog]( https://docs.keydb.dev/blog/2019/12/16/blog-post/) for more information on selecting ec2 instance types.
+KeyDB is multithreaded and will automatically allocate up to 7 cores for use with KeyDB. The more cores available typically the higher the performance and throughput. *(The original `docs.keydb.dev` blog post on selecting EC2 instance types is no longer online.)*
 
 KeyDB is an in memory database, and for KeyDB on FLASH will use memory as a hot tier for data. Select an instance with memory appropriate for your loading.
 
@@ -108,7 +112,7 @@ KeyDB is an in memory database, and for KeyDB on FLASH will use memory as a hot 
 
 Under the “Advanced Details” section you will see a field to enter “user data”. This is where you can place a startup script to configure your instance on boot. KeyDBs user data script enables you to fully configure your instance including FLASH setup and KeyDB additional configuration parameters. 
 
-![image](/img/doc/ami/configure_instance.png)
+*(image omitted: image asset was not included in upstream `Snapchat/KeyDB-docs`.)*
 
 It is recommended to configure via the user data script, unless you are familiar with linux and wish to set up KeyDB Pro manually. You will see a detailed breakdown for the script below
 
@@ -150,7 +154,7 @@ exit
 
 ### Add Storage
 
-![image](/img/doc/ami/add_storage.png)
+*(image omitted: image asset was not included in upstream `Snapchat/KeyDB-docs`.)*
 
 Choose your volumes to add. 
 * If you have already chosen an instance with direct attached NVMe storage its recommended to select the root volume to be large enough to store RDB backups in addition to swap space and system requirements. Swap space is the same size as RAM, and RDB backups may take up to twice their volume during the backup process (old rdb not removed until new one written). Hence it is often recommended to size at 2.5x the NVMe requirement.
@@ -165,7 +169,7 @@ If you chose to run the user data script, keep in mind the following actions tak
 
 ### Configure Security Group
 
-![image](/img/doc/ami/configure_sg.png)
+*(image omitted: image asset was not included in upstream `Snapchat/KeyDB-docs`.)*
 
 If you want to access the database outside of this instance you will need to specify access to port 6379 (or custom if you set it). Allow access from your client IP (s) or load balancer. If allowing access to the outside network you must at a minimum set a password. You should allow SSH access if you need to access for maintenance. Security groups can be modified after setup if needed.
 
@@ -177,7 +181,7 @@ If this instance is configured as part of a cluster it needs the cluster bus por
 
 You can now launch your instance. Create a key or use existing one. This is needed if you want to SSH into the machine for maintenance, setup or troubleshooting. Keep the key in a secure place should you need it.
 
-![image](/img/doc/ami/connect.png)
+*(image omitted: image asset was not included in upstream `Snapchat/KeyDB-docs`.)*
 
 ## Verifying your setup
 

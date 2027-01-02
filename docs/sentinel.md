@@ -1068,8 +1068,7 @@ we should get a different reply this time:
 So far so good... At this point you may jump to create your Sentinel deployment
 or can read more to understand all the Sentinel commands and internals.
 
-Sentinel API
-===
+## Sentinel API
 
 Sentinel provides an API in order to inspect its state, check the health
 of monitored masters and replicas, subscribe in order to receive specific
@@ -1388,7 +1387,7 @@ Before using this configuration, make sure your client library can send the `AUT
 Sentinel clients implementation
 ---
 
-Sentinel requires explicit client support, unless the system is configured to execute a script that performs a transparent redirection of all the requests to the new master instance (virtual IP or other similar systems). The topic of client libraries implementation is covered in the document [Sentinel clients guidelines](https://docs.keydb.dev/docs/sentinel-clients).
+Sentinel requires explicit client support, unless the system is configured to execute a script that performs a transparent redirection of all the requests to the new master instance (virtual IP or other similar systems). The topic of client libraries implementation is covered in the document [Sentinel clients guidelines](/docs/sentinel-clients).
 
 More advanced concepts
 ===

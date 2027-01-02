@@ -3,6 +3,10 @@ id: docker-flash
 title: Setting up Docker Container to Run on Flash
 sidebar_label: Run with Flash Support
 ---
+
+:::warning Legacy upstream page — not an `ixbtcom/KeyDB` channel
+This page is imported from archived `Snapchat/KeyDB-docs` (`3fef1d17`) for historical reference. Snap Inc. / EQ Alpha distribution channels, PPAs, Docker images, and support links described here do **not** apply to `ixbtcom/KeyDB`. See [Overview & Why this fork](/fork/) and [Install 6.3.7](/fork/install/).
+:::
 ### Take Advantage of NVMe SSDs with KeyDB support for flash
 
 ## Docker image to use

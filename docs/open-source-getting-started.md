@@ -4,6 +4,10 @@ title: Getting Started with KeyDB Open Source
 sidebar_label: Getting Started
 ---
 
+
+:::warning Legacy upstream page — not an `ixbtcom/KeyDB` channel
+This page is imported from archived `Snapchat/KeyDB-docs` (`3fef1d17`) for historical reference. Snap Inc. / EQ Alpha distribution channels, PPAs, Docker images, and support links described here do **not** apply to `ixbtcom/KeyDB`. See [Overview & Why this fork](/fork/) and [Install 6.3.7](/fork/install/).
+:::
 ## Run on Docker
 
 ### Install Docker
@@ -39,7 +43,7 @@ The 'rm' parameter removes the container when you are done with it
 
 ## Using the KeyDB PPA
 
-Please see [this article](https://docs.keydb.dev/docs/ppa-deb/) for more details on our PPA and using deb packages. However in order to use the PPA it's as simple as:
+Please see [this article](/docs/ppa-deb/) for more details on our PPA and using deb packages. However in order to use the PPA it's as simple as:
 ```
 $ echo "deb https://download.keydb.dev/open-source-dist $(lsb_release -sc) main" | sudo tee /etc/apt/sources.list.d/keydb.list
 $ sudo wget -O /etc/apt/trusted.gpg.d/keydb.gpg https://download.keydb.dev/open-source-dist/keyring.gpg
@@ -73,10 +77,10 @@ $ keydb-server ./path/to/config/keydb.conf
 $ keydb-cli -h 127.0.0.1 -p 6379
 ```
 
-For more information please see [PPA & DEB Install](https://docs.keydb.dev/docs/ppa-deb)
+For more information please see [PPA & DEB Install](/docs/ppa-deb)
 
 ## Build Community KeyDB
 
-Take a look at our docs on [building KeyDB (Open Source)](https://docs.keydb.dev/docs/build/). Once you have installed the binaries (`make install`) you can simply call the program at the command line `keydb-server`. You will want to specify you directory location, logfile location, and .conf location. 
+Take a look at our docs on [building KeyDB (Open Source)](/docs/build/). Once you have installed the binaries (`make install`) you can simply call the program at the command line `keydb-server`. You will want to specify you directory location, logfile location, and .conf location. 
 
 Once installed you can remove the project folder you cloned but make sure to copy 'keydb.conf' from the top level directory into a location of your choice.

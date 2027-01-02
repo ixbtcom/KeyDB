@@ -24,7 +24,7 @@ For all these reasons, **Latency Monitoring** was created to help the user to ch
 
 The remaining part of this document covers the latency monitoring subsystem
 details, however for more information about the general topic of KeyDB
-and latency, please read the [KeyDB latency problems troubleshooting](https://docs.keydb.dev/docs/latency) page in this documentation.
+and latency, please read the [KeyDB latency problems troubleshooting](/docs/latency) page in this documentation.
 
 Events and time series
 ---

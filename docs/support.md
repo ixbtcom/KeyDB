@@ -4,6 +4,10 @@ title: Support Guidelines
 sidebar_label: Support
 ---
 
+
+:::warning Legacy upstream page — not an `ixbtcom/KeyDB` channel
+This page is imported from archived `Snapchat/KeyDB-docs` (`3fef1d17`) for historical reference. Snap Inc. / EQ Alpha distribution channels, PPAs, Docker images, and support links described here do **not** apply to `ixbtcom/KeyDB`. See [Overview & Why this fork](/fork/) and [Install 6.3.7](/fork/install/).
+:::
 Support options are all through the community and managed by the KeyDB team at Snap Inc. Because KeyDB is solely an open source project, there are no paid support services available, however the KeyDB team regularly monitors issues and channels. 
 
 ## Start by Searching the Docs
@@ -18,7 +22,7 @@ We encourage you to use the `keydb` tag on Stack Overflow as can be seen [here](
 
 ### Slack
 
-[Slack](/docs/slack) workspace is available to all users and a way to stay connected with other community members and the dev team. We recommend Slack for general discussions and inquiries.  
+The legacy KeyDB Slack workspace (original link no longer online) is available to all users and a way to stay connected with other community members and the dev team. We recommend Slack for general discussions and inquiries.  
 
 ## Bugs and Issues
 

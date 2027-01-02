@@ -4,6 +4,10 @@ title: Getting Started with Active Replication
 sidebar_label: Active-Replication Example
 ---
 
+
+:::warning Legacy upstream page — not an `ixbtcom/KeyDB` channel
+This page is imported from archived `Snapchat/KeyDB-docs` (`3fef1d17`) for historical reference. Snap Inc. / EQ Alpha distribution channels, PPAs, Docker images, and support links described here do **not** apply to `ixbtcom/KeyDB`. See [Overview & Why this fork](/fork/) and [Install 6.3.7](/fork/install/).
+:::
 ## Set up a network, run active replica servers, connect clients and test 
 
 ### set up a network for our docker containers. 

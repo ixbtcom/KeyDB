@@ -109,7 +109,7 @@ costs more memory. However the approximation is virtually equivalent for the
 application using KeyDB. The following is a graphical comparison of how
 the LRU approximation used by KeyDB compares with true LRU.
 
-![LRU comparison](/img/doc/lru_comparison.png)
+*(LRU comparison omitted: image asset was not included in upstream `Snapchat/KeyDB-docs`.)*
 
 The test to generate the above graphs filled a KeyDB server with a given number of keys. The keys were accessed from the first to the last, so that the first keys are the best candidates for eviction using an LRU algorithm. Later more 50% of keys are added, in order to force half of the old keys to be evicted.
 

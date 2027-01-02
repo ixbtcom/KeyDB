@@ -18,9 +18,9 @@ set.
 
 In order to achieve its outstanding performance, KeyDB works with an
 **in-memory dataset**. Depending on your use case, you can persist it either
-by [dumping the dataset to disk](https://docs.keydb.dev/docs/persistence/#snapshotting)
+by [dumping the dataset to disk](/docs/persistence/#snapshotting)
 every once in a while, or by [appending each command to a
-log](https://docs.keydb.dev/docs/persistence/#append-only-file). Persistence can be optionally
+log](/docs/persistence/#append-only-file). Persistence can be optionally
 disabled, if you just need a feature-rich, networked, in-memory cache.
 
 KeyDB also supports trivial-to-setup master-replica asynchronous replication, with very fast non-blocking first synchronization, auto-reconnection with partial resynchronization on net split.
@@ -83,7 +83,7 @@ Upgrading or restarting a KeyDB instance without downtime
 -------------------------------------------------------
 
 KeyDB is designed to be a very long running process in your server.
-For instance many configuration options can be modified without any kind of restart using the [CONFIG SET command](https://docs.keydb.dev/docs/commands/#config-set).
+For instance many configuration options can be modified without any kind of restart using the [CONFIG SET command](/docs/commands/#config-set).
 
 It is even possible to switch from AOF to RDB snapshots persistence or the other way around without restarting KeyDB. Check the output of the `CONFIG GET *` command for more information.
 
@@ -97,6 +97,6 @@ The following steps provide a very commonly used way in order to avoid any downt
 * Make sure using INFO that there are the same number of keys in the master and in the replica. Check with keydb-cli that the replica is working as you wish and is replying to your commands.
 * Allow writes to the replica using **CONFIG SET replica-read-only no**
 * Configure all your clients in order to use the new instance (that is, the replica). Note that you may want to use the `CLIENT PAUSE` command in order to make sure that no client can write to the old master during the switch.
-* Once you are sure that the master is no longer receiving any query (you can check this with the [MONITOR command](https://docs.keydb.dev/docs/commands#monitor)), elect the replica to master using the **REPLICAOF NO ONE** command, and shut down your master.
+* Once you are sure that the master is no longer receiving any query (you can check this with the [MONITOR command](/docs/commands#monitor)), elect the replica to master using the **REPLICAOF NO ONE** command, and shut down your master.
 
 
